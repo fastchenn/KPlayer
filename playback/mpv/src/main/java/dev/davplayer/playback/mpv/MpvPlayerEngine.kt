@@ -220,14 +220,15 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
 
     private fun refreshTracks() {
         val native = client ?: return
-        val tracks = native.tracks()
+        var tracks = native.tracks()
         if (!subtitleSelectionChanged) {
             tracks.firstOrNull { it.type == TrackType.SUBTITLE && it.external }?.let {
                 native.select(TrackType.SUBTITLE, it.id)
                 subtitleSelectionChanged = true
+                tracks = native.tracks()
             }
         }
-        reducer.tracks(native.tracks())
+        reducer.tracks(tracks)
     }
 
     override fun release() {

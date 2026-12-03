@@ -2,7 +2,6 @@ package dev.davplayer.playback.mpv
 
 import dev.davplayer.playback.api.PlaybackRequest
 import dev.davplayer.playback.api.CachedTimeRange
-import dev.davplayer.playback.api.CacheDownloadProgress
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -82,16 +81,12 @@ internal class CachedMediaReader(
 
     fun nativeSeek() { synchronized(deliveredLock) { playbackEpoch++ } }
 
-    fun cachedTimeline(observed: List<CachedTimeRange>, durationMs: Long?, snapshot: CacheReadSnapshot = timelineSnapshot(),
-        sample: PlaybackTimelineSample? = null): List<CachedTimeRange> = timelineState(observed, durationMs, snapshot, sample)?.ranges.orEmpty()
-
     fun timelineState(
         observed: List<CachedTimeRange>, durationMs: Long?,
         snapshot: CacheReadSnapshot = timelineSnapshot(), sample: PlaybackTimelineSample? = null,
     ): CachedTimelineState? {
         val meta = metadata ?: return null
         val media = meta.media
-        val available = cache.byteRanges(media.key)
         val current = snapshot.seekEpoch == seekEpoch && snapshot.playbackEpoch == playbackEpoch
         val played = playedCoverage.observe(snapshot.playbackEpoch, sample.takeIf { current && snapshot.eligible })
         if (containerIndexKey != media.key) {
@@ -104,9 +99,13 @@ internal class CachedMediaReader(
                 else -> null
             }
         }
-        val complete = coversBytes(available, 0, media.size)
-        val indexed = if (complete && containerIndex?.ready == true) emptyList() else containerIndex?.proofs(available, durationMs, sample?.originMs ?: 0).orEmpty()
-        if (generation == cache.generation()) containerIndex?.let { cache.retainMetadata(this, media.key, it.metadataRanges()) }
+        val indexed = containerIndex?.let { index ->
+            val available = cache.byteRanges(media.key)
+            val proofs = if (index.ready && coversBytes(available, 0, media.size)) emptyList()
+                else index.proofs(available, durationMs, sample?.originMs ?: 0)
+            if (generation == cache.generation()) cache.retainMetadata(this, media.key, index.metadataRanges())
+            proofs
+        }.orEmpty()
         val fallback = containerIndex?.ready != true && current && snapshot.eligible
         return cache.timelineState(media.key, if (fallback) observed + played else emptyList(),
             if (fallback) snapshot.bytes else emptyList(), generation, indexed, durationMs)
@@ -122,14 +121,6 @@ internal class CachedMediaReader(
             val prefix = cache.readPrefix(meta.media.key, index, length) ?: ByteArray(0)
             download(meta, index, length, prefix)
         }
-    }
-
-    fun downloadProgress(): CacheDownloadProgress? {
-        val media = metadata?.media ?: return null
-        if (!cache.enabled || generation != cache.generation()) return null
-        val available = cache.byteRanges(media.key)
-        val reachedEnd = coversBytes(available, 0, media.size)
-        return CacheDownloadProgress(available.sumOf { it.end - it.start }, reachedEnd)
     }
 
     fun bypassed() { timelineEligible = false }

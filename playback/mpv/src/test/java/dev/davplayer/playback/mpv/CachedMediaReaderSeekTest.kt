@@ -77,7 +77,7 @@ class CachedMediaReaderSeekTest {
                 assertTrue(reader.serve("GET", mapOf("range" to "bytes=$position-${position + 3}"), ByteArrayOutputStream()))
                 ranges.add(CachedTimeRange(attempt * 20_000L + 10_000, attempt * 20_000L + 12_000))
                 assertEquals("New cached ranges must keep appearing after every seek", ranges,
-                    reader.cachedTimeline(ranges, 160_000))
+                    reader.timelineState(ranges, 160_000)?.ranges.orEmpty())
             }
         } } finally { worker.shutdownNow() }
     }
@@ -101,7 +101,7 @@ class CachedMediaReaderSeekTest {
             assertTrue(replacement.get(5, TimeUnit.SECONDS))
             assertTrue(reader.timelineSnapshot().eligible)
             val ranges = listOf(CachedTimeRange(140_000, 160_000))
-            assertEquals(ranges, reader.cachedTimeline(ranges, 160_000))
+            assertEquals(ranges, reader.timelineState(ranges, 160_000)?.ranges.orEmpty())
         } } finally { gate.release.countDown(); worker.shutdownNow() }
     }
 
@@ -130,8 +130,8 @@ class CachedMediaReaderSeekTest {
             val stale = reader.timelineSnapshot()
             reader.nativeSeek()
             val ranges = listOf(CachedTimeRange(0, 2000))
-            assertTrue(reader.cachedTimeline(ranges, 160_000, stale).isEmpty())
-            assertEquals(ranges, reader.cachedTimeline(ranges, 160_000))
+            assertTrue(reader.timelineState(ranges, 160_000, stale)?.ranges.orEmpty().isEmpty())
+            assertEquals(ranges, reader.timelineState(ranges, 160_000)?.ranges.orEmpty())
         }
     }
 }

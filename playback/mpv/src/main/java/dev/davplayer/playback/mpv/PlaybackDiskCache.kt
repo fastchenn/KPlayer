@@ -87,21 +87,16 @@ class PlaybackDiskCache(
         blocks[key]?.higher(position / BLOCK_BYTES)?.let { it * BLOCK_BYTES }
     }
 
-    /** Inspect real lengths without touching LRU recency; a status poll must not keep data alive. */
+    /** Inspect only this media's indexed blocks without touching LRU recency. */
     internal fun byteRanges(key: String): List<CachedByteRange> = synchronized(lock) {
         initialize()
-        mergeByteRanges(entries.values.mapNotNull { entry ->
-            if (!entry.file.name.startsWith("$key.")) return@mapNotNull null
-            val block = entry.file.name.removePrefix("$key.").removeSuffix(".blk").toLongOrNull() ?: return@mapNotNull null
-            val size = entry.file.length()
-            if (size !in 1..BLOCK_BYTES.toLong() || block > (Long.MAX_VALUE - BLOCK_BYTES) / BLOCK_BYTES) return@mapNotNull null
+        mergeByteRanges(blocks[key].orEmpty().mapNotNull { block ->
+            val size = File(directory, "$key.$block.blk").length()
+            if (size !in 1..BLOCK_BYTES.toLong()) return@mapNotNull null
             val start = block * BLOCK_BYTES
             CachedByteRange(start, start + size)
         })
     }
-
-    internal fun timeline(key: String, observed: List<CachedTimeRange>, dependencies: List<CachedByteRange>, generation: Long, indexed: List<CachedTimeProof> = emptyList()): List<CachedTimeRange> =
-        timelineState(key, observed, dependencies, generation, indexed, null).ranges
 
     /** Publish ranges and completion from ONE locked disk snapshot. */
     internal fun timelineState(key: String, observed: List<CachedTimeRange>, dependencies: List<CachedByteRange>, generation: Long,
