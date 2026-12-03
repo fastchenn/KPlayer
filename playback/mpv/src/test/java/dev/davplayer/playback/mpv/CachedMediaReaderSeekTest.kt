@@ -30,6 +30,7 @@ class CachedMediaReaderSeekTest {
     }
     private val nextHeaders = AtomicReference<HeadersGate?>()
     private val requestedRanges = LinkedBlockingQueue<String>()
+    private var honorsRange = true
     private val block = PlaybackDiskCache.BLOCK_BYTES
     private val size = 8L * block
     private val fetcher = object : MediaFetcher {
@@ -45,6 +46,11 @@ class CachedMediaReaderSeekTest {
                 .header("Content-Length", size.toString()).body(ByteArray(0).toResponseBody()).build().use(read)
             val rangeHeader = headers.getValue("range")
             requestedRanges.add(rangeHeader)
+            if (!honorsRange) {
+                return Response.Builder().request(Request.Builder().url("https://example.test/video").build())
+                    .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(ByteArray(size.toInt()).toResponseBody()).build().use(read)
+            }
             val range = rangeHeader.removePrefix("bytes=").split('-')
             val start = range[0].toLong()
             val end = range[1].toLong()
@@ -61,7 +67,12 @@ class CachedMediaReaderSeekTest {
         cache, fetcher, {}, { false },
     )
 
-    @Test fun finitePrecacheWaitsAtItsLimitAndMovesWithPlaybackAndSeek() {
+    @Test fun finitePrecacheWaitsAtItsLimitAndMovesWithPlaybackAndSeek() = verifyPrecache(true)
+
+    @Test fun finitePrecacheDoesNotRedownloadThePrefixWhenTheServerIgnoresRange() = verifyPrecache(false)
+
+    private fun verifyPrecache(honorsRange: Boolean) {
+        this.honorsRange = honorsRange
         val cache = PlaybackDiskCache(temporary.newFolder())
         val limit = 2L * block
         fun awaitUsage(expected: Long) = runBlocking { withTimeout(6_000) { cache.usedBytes.first { it >= expected } } }
@@ -89,7 +100,8 @@ class CachedMediaReaderSeekTest {
             assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
 
             consume(reader, 0, block)
-            assertEquals("bytes=$limit-${limit + block - 1}", requestedRanges.poll(5, TimeUnit.SECONDS))
+            if (honorsRange)
+                assertEquals("bytes=$limit-${limit + block - 1}", requestedRanges.poll(5, TimeUnit.SECONDS))
             assertEquals(limit + block, awaitUsage(limit + block))
             assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
 
@@ -97,7 +109,8 @@ class CachedMediaReaderSeekTest {
             val target = 5L * block
             consume(reader, target, 0)
             assertEquals("bytes=$target-${target + limit - 1}", requestedRanges.poll(5, TimeUnit.SECONDS))
-            assertEquals(5L * block, awaitUsage(5L * block))
+            val expected = if (honorsRange) 5L * block else target + limit
+            assertEquals(expected, awaitUsage(expected))
             assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
         }
     }

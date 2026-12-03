@@ -381,8 +381,8 @@ internal class CachedMediaReader(
                 }
                 val start = index * PlaybackDiskCache.BLOCK_BYTES + block.available
                 // Skip existing cache spans with a new request, rather than download them again.
-                val nextCached = cache.nextCachedStart(meta.media.key, start)
-                val end = minOf(maxEnd, nextCached ?: meta.media.size) - 1
+                val contiguousEnd = cache.nextCachedStart(meta.media.key, start) ?: meta.media.size
+                val end = minOf(maxEnd, contiguousEnd) - 1
                 val headers = mutableMapOf("range" to "bytes=$start-$end")
                 (meta.etag?.takeUnless { it.startsWith("W/", true) } ?: meta.modified)?.let { headers["if-range"] = it }
                 try {
@@ -400,7 +400,9 @@ internal class CachedMediaReader(
                             200 -> {
                                 if (body.contentLength() >= 0 && body.contentLength() != meta.media.size) throw SourceChanged()
                                 absolute = 0
-                                end
+                                // Read this unseekable response only as the window opens. Reopening it
+                                // at every window boundary would download the entire prefix again.
+                                contiguousEnd - 1
                             }
                             else -> throw IOException("Media HTTP ${response.code}")
                         }
@@ -418,10 +420,11 @@ internal class CachedMediaReader(
                             while (absolute <= limit && !aheadStopped(run)) {
                                 // Never evict unread ahead data to make space for still later data.
                                 synchronized(readAheadLock) {
-                                    while (absolute - consumedPosition >= cache.readAheadBudget() && !aheadStopped(run))
+                                    while (!aheadStopped(run) && (absolute - consumedPosition >= cache.readAheadBudget() ||
+                                            absolute >= precacheEnd(meta.media.size)))
                                         readAheadLock.wait(250)
                                 }
-                                if (aheadStopped(run) || absolute >= precacheEnd(meta.media.size)) break
+                                if (aheadStopped(run)) break
                                 val currentIndex = absolute / PlaybackDiskCache.BLOCK_BYTES
                                 val current = reserve(run, meta, currentIndex)
                                 if (current == null || run.owned[currentIndex] !== current) break
