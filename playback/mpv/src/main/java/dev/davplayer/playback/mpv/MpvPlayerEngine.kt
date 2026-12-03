@@ -185,8 +185,12 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
 
     override fun seekTo(positionMs: Long) {
         if (released || !state.value.seekable) return
-        source?.prepareSeek()
-        client?.seek(positionMs.coerceIn(0, state.value.durationMs ?: Long.MAX_VALUE))
+        val native = client ?: return
+        val current = state.value
+        val targetMs = positionMs.coerceIn(0, current.durationMs ?: Long.MAX_VALUE)
+        val reuseBuffer = current.positionKnown && native.canSeekInBuffer(current.positionMs, targetMs)
+        if (!reuseBuffer) source?.prepareSeek()
+        native.seek(targetMs, reuseBuffer)
     }
 
     override fun setSpeed(speed: Float) {

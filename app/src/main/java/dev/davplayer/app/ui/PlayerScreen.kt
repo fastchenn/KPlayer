@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.davplayer.app.VideoTarget
+import dev.davplayer.app.PlaybackSpeeds
 import dev.davplayer.playback.api.*
 import kotlinx.coroutines.delay
 
@@ -53,6 +54,8 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onLoadEpisodeDirectory: suspend (VideoTarget) -> Unit,
     onSelectEpisode: (String) -> Unit,
+    selectedSpeed: Float? = null,
+    onSpeedSelected: (Float) -> Unit = engine::setSpeed,
 ) {
     val ready = engine.availability is EngineAvailability.Available && !target.server.isDemo
     val controllable = ready && state.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.BUFFERING, PlaybackPhase.ENDED)
@@ -154,7 +157,7 @@ fun PlayerScreen(
                     fullscreen = fullscreen, canBoost = canBoost, canSeek = canSwipeSeek,
                     gesturesEnabled = gesturesEnabled, locked = locked,
                     onTap = { controlsVisible = !controlsVisible },
-                    onHold = boost::start, onRelease = boost::stop,
+                    onHold = { boost.start(selectedSpeed) }, onRelease = boost::stop,
                     onSeekStart = { swipe.start(it); controlsInteraction++ }, onSeekDrag = swipe::drag,
                     onSeekFinish = swipe::finish, onSeekCancel = swipe::cancel,
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -181,7 +184,7 @@ fun PlayerScreen(
                         if (!landscape) HorizontalDivider(color = LineColor)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             PlayerMediaOptions(engine, state, controllable, onMenuOpen = { menuOpen = it },
-                                modifier = Modifier.weight(1f))
+                                modifier = Modifier.weight(1f), onSpeedSelected = onSpeedSelected)
                             PlayerViewButtons(fullscreen = false, onEpisodes = { episodesOpen = true },
                                 onFullscreen = { fullscreen = true; controlsVisible = true })
                         }
@@ -218,6 +221,7 @@ fun PlayerScreen(
                             onExit = ::leaveFullscreen,
                             onEpisodes = { episodesOpen = true },
                             onMenuOpen = { menuOpen = it },
+                            onSpeedSelected = onSpeedSelected,
                             onInteraction = { controlsInteraction++ },
                         )
                     }
@@ -395,6 +399,7 @@ private fun FullscreenControls(
     onExit: () -> Unit,
     onEpisodes: () -> Unit,
     onMenuOpen: (Boolean) -> Unit,
+    onSpeedSelected: (Float) -> Unit,
     onInteraction: () -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -413,14 +418,14 @@ private fun FullscreenControls(
             if (!singleRow) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 PlayerMediaOptions(engine, state, controllable, onMenuOpen,
-                    Modifier.width(splitMediaWidth))
+                    Modifier.width(splitMediaWidth), onSpeedSelected)
                 PlayerViewButtons(fullscreen = true, onEpisodes = onEpisodes, onFullscreen = onExit, onLock = onLock)
             }
             // Transport is centered in the full viewport, independently of option widths.
             Box(Modifier.fillMaxWidth().height(PlayerActionSize)) {
                 if (singleRow) {
                     PlayerMediaOptions(engine, state, controllable, onMenuOpen,
-                        Modifier.align(Alignment.CenterStart).width(mediaWidth))
+                        Modifier.align(Alignment.CenterStart).width(mediaWidth), onSpeedSelected)
                     PlayerViewButtons(fullscreen = true, onEpisodes = onEpisodes, onFullscreen = onExit,
                         modifier = Modifier.align(Alignment.CenterEnd), onLock = onLock)
                 }
@@ -457,7 +462,8 @@ private fun PlayerTransport(
 @Composable
 private fun PlayerMediaOptions(
     engine: PlayerEngine, state: PlaybackState, controllable: Boolean,
-    onMenuOpen: (Boolean) -> Unit, modifier: Modifier = Modifier,
+    onMenuOpen: (Boolean) -> Unit, modifier: Modifier,
+    onSpeedSelected: (Float) -> Unit,
 ) {
     var speedMenu by remember { mutableStateOf(false) }
     var trackMenu by remember { mutableStateOf<TrackType?>(null) }
@@ -472,9 +478,9 @@ private fun PlayerMediaOptions(
                 MediaOptionButton(Icons.Outlined.Speed, "${state.speed}×", "倍速 ${state.speed}×",
                     showLabels, controllable && engine.capabilities.speed, onClick = { speedMenu = true })
                 DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                    PlaybackSpeeds.forEach { speed ->
                         DropdownMenuItem(text = { Text("${speed}×${if (speed == state.speed) " ✓" else ""}") },
-                            onClick = { engine.setSpeed(speed); speedMenu = false })
+                            onClick = { onSpeedSelected(speed); speedMenu = false })
                     }
                 }
             }

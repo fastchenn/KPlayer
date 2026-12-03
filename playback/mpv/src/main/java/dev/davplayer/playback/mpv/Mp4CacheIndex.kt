@@ -25,6 +25,13 @@ internal class Mp4CacheIndex(
 
     override fun metadataRanges(): List<CachedByteRange> = index?.metadata ?: mergeByteRanges(discovered)
 
+    override fun playbackOffset(positionMs: Long, originMs: Long): Long? {
+        val track = index?.tracks?.firstOrNull() ?: return null
+        val time = positionMs.toDouble() + originMs
+        val span = track.getOrNull(lastPositionAtOrBefore(track.size, time) { track[it].startMs })
+        return span?.takeIf { time < it.endMs }?.bytes?.start
+    }
+
     override fun proofs(available: List<CachedByteRange>, durationMs: Long?, originMs: Long): List<CachedTimeProof> {
         if (unsupported) return emptyList()
         val current = index ?: try { load().also { index = it } }

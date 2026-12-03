@@ -63,6 +63,14 @@ internal class MatroskaCacheIndex(
 
     override fun metadataRanges(): List<CachedByteRange> = index?.metadata ?: discovered
 
+    override fun playbackOffset(positionMs: Long, originMs: Long): Long? {
+        val current = index ?: return null
+        val at = lastPositionAtOrBefore(current.cues.size, positionMs.toDouble() + originMs) {
+            current.cues[it].ticks.toDouble() * current.scale / 1_000_000
+        }
+        return current.cues.getOrNull(at)?.position
+    }
+
     private fun load(): Index {
         val dependencies = mutableListOf<CachedByteRange>()
         fun read(position: Long, count: Int): ByteArray {

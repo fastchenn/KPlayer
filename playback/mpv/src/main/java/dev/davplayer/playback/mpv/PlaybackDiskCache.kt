@@ -242,6 +242,24 @@ class PlaybackDiskCache(
         } catch (_: IOException) { remove(name); null }
     }
 
+    /** Read only the part of a block the demuxer asked for on a seek or probe. */
+    internal fun readSlice(key: String, block: Long, from: Int, to: Int, expectedBytes: Int): ByteArray? = synchronized(lock) {
+        if (!enabled || from < 0 || from >= to || to > expectedBytes) return null
+        initialize()
+        val name = blockName(key, block)
+        val file = entries[name]?.file ?: return null
+        if (file.length() !in to.toLong()..expectedBytes.toLong()) return null
+        try {
+            val bytes = ByteArray(to - from)
+            RandomAccessFile(file, "r").use { input ->
+                input.seek(from.toLong())
+                input.readFully(bytes)
+            }
+            file.setLastModified(System.currentTimeMillis())
+            bytes
+        } catch (_: IOException) { remove(name); null }
+    }
+
     /** Append only contiguous bytes. No sparse holes may ever be returned as cached data. */
     internal fun append(key: String, block: Long, position: Int, data: ByteArray, offset: Int, count: Int, generation: Long): Boolean = synchronized(lock) {
         if (!enabled || epoch != generation || count <= 0) return false
