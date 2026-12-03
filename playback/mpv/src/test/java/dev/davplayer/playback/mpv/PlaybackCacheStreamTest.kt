@@ -64,8 +64,9 @@ class PlaybackCacheStreamTest {
         cacheIdentity: String? = null,
         modified: String? = null,
         knownSize: Boolean = false,
+        title: String = "video.mkv",
     ) = PlaybackRequest(
-        mediaId, url, "video.mkv", headers = mapOf("Authorization" to auth), cacheEnabled = enabled,
+        mediaId, url, title, headers = mapOf("Authorization" to auth), cacheEnabled = enabled,
         cacheIdentity = cacheIdentity, sourceSizeBytes = if (knownSize || modified != null) content.size.toLong() else null, sourceModifiedAt = modified,
     )
 
@@ -612,7 +613,7 @@ class PlaybackCacheStreamTest {
     @Test fun readAheadContinuesToEofAfterThePlayerStopsReading() {
         content = ByteArray(PlaybackDiskCache.BLOCK_BYTES * 6 + 17) { (it % 251).toByte() }
         val cache = PlaybackDiskCache(temporary.newFolder())
-        source(cache, request(knownSize = true).copy(title = "video.bin")).use { endpoint ->
+        source(cache, request(knownSize = true, title = "video.bin")).use { endpoint ->
             consumer.newCall(Request.Builder().url(endpoint.url).header("Range", "bytes=0-").build()).execute().use {
                 assertEquals(0, it.body!!.byteStream().read())
                 // Equivalent to the demuxer filling its RAM buffer or pausing playback.
@@ -631,7 +632,7 @@ class PlaybackCacheStreamTest {
         content = ByteArray(PlaybackDiskCache.BLOCK_BYTES * 5 + 37) { (it % 251).toByte() }
         val offset = PlaybackDiskCache.BLOCK_BYTES * 3
         val cache = PlaybackDiskCache(temporary.newFolder())
-        source(cache, request(knownSize = true).copy(title = "video.bin")).use { endpoint ->
+        source(cache, request(knownSize = true, title = "video.bin")).use { endpoint ->
             consumer.newCall(Request.Builder().url(endpoint.url).header("Range", "bytes=$offset-").build()).execute().use {
                 assertEquals(content[offset].toInt() and 255, it.body!!.byteStream().read())
             }
