@@ -36,6 +36,29 @@ class Mp4CacheIndexTest {
         assertTrue(ranges.single().endMs >= 15_800)
     }
 
+    @Test fun indexedVideoKeyframesAgreeWithFfprobeIncludingCompositionAndEditOffsets() {
+        available = listOf(CachedByteRange(0, content.size.toLong()))
+        val index = parser()
+        index.proofs(available, 16_000)
+        val packets = org.json.JSONObject(javaClass.getResourceAsStream("/timeline-vbr-mp4-packets.json")!!
+            .bufferedReader().readText()).getJSONArray("packets")
+        val expected = (0 until packets.length()).map { packets.getJSONObject(it) }
+            .filter { it.getInt("stream_index") == 0 && "K" in it.getString("flags") }
+            .map { kotlin.math.round(it.getDouble("pts_time") * 1000).toLong() }.filter { it >= 0 }.sorted()
+        assertTrue(expected.isNotEmpty())
+        assertArrayEquals(expected.toLongArray(), index.videoKeyframesMs())
+    }
+
+    @Test fun cachedSeeksRespectOriginSmallMovesSparseKeysAndWhiteBarEdges() {
+        val points = CachedSeekPoints(longArrayOf(500, 5_500, 10_500, 20_500), originMs = 500)
+        val white = CachedTimeRange(4_800, 10_001)
+        assertEquals(10_000L, points.near(9_450, 0, white))
+        assertEquals(5_000L, points.near(5_250, 15_000, white))
+        assertNull(points.near(9_450, 9_000, white))
+        assertNull(points.near(7_500, 0, white))
+        assertNull(points.near(9_450, 0, CachedTimeRange(4_800, 10_000)))
+    }
+
     @Test fun actualUncachedMiddleIsNeverFilledByAnAverageBitrateEstimate() {
         available = mergeByteRanges(metadata + listOf(CachedByteRange(0, content.size / 3L),
             CachedByteRange(content.size * 2L / 3, content.size.toLong())))

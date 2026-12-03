@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToLong
 
 /** ISO BMFF sample tables, including VBR, B frames, edit lists and 64-bit file offsets. */
 internal class Mp4CacheIndex(
@@ -22,6 +23,9 @@ internal class Mp4CacheIndex(
     private var index: Index? = null
     override val ready: Boolean get() = index != null
     private var unsupported = false
+    private var videoKeys = LongArray(0)
+    private var videoTrackCount = 0
+    override fun videoKeyframesMs() = videoKeys
 
     override fun metadataRanges(): List<CachedByteRange> = index?.metadata ?: mergeByteRanges(discovered)
 
@@ -142,8 +146,11 @@ internal class Mp4CacheIndex(
         if (children.any { it.type == "mvex" }) throw Invalid() // Fragmented MP4 uses a different index.
         val mvhd = children.firstOrNull { it.type == "mvhd" } ?: throw Invalid()
         val movieScale = timescale(buffer, mvhd)
+        videoTrackCount = 0
+        videoKeys = LongArray(0)
         val tracks = children.filter { it.type == "trak" }.mapNotNull { track(buffer, it, movieScale) }
         if (tracks.isEmpty()) throw Invalid()
+        if (videoTrackCount != 1) videoKeys = LongArray(0)
         return Index(tracks, mergeByteRanges(discovered))
     }
 
@@ -154,6 +161,7 @@ internal class Mp4CacheIndex(
         val hdlr = media.firstOrNull { it.type == "hdlr" } ?: throw Invalid()
         need(hdlr, 12)
         val kind = fourcc(b, hdlr.data + 8)
+        if (kind == "vide") videoTrackCount++
         if (kind !in setOf("vide", "soun")) return null
         val mdhd = media.firstOrNull { it.type == "mdhd" } ?: throw Invalid()
         val scale = timescale(b, mdhd)
@@ -202,6 +210,8 @@ internal class Mp4CacheIndex(
             atoms(b, edts.data, edts.end).firstOrNull { it.type == "elst" }?.let { edits(b, it, movieScale, scale) }
         }
         val groups = mutableListOf<Span>()
+        val keys = if (kind == "vide" && sync != null && sync.size <= 200_000 && videoKeys.isEmpty() &&
+            (edits == null || edits.size == 1)) mutableListOf<Long>() else null
         var sample = 0
         var rule = 0
         var syncCursor = 0
@@ -240,6 +250,12 @@ internal class Mp4CacheIndex(
                 if (delta <= 0 || dts > Long.MAX_VALUE - delta) throw Invalid()
                 val composition = compositions?.next() ?: 0L
                 val ptsMs = (dts.toDouble() + composition) * 1_000.0 / scale
+                if (isSync && keys != null) {
+                    val edit = edits?.singleOrNull()
+                    if (edit == null) keys.add(ptsMs.roundToLong())
+                    else if (ptsMs >= edit.mediaMs && ptsMs < edit.mediaMs + edit.endMs - edit.startMs)
+                        keys.add((edit.startMs + ptsMs - edit.mediaMs).roundToLong())
+                }
                 val endMs = (dts.toDouble() + composition + delta) * 1_000.0 / scale
                 val size = if (fixedSize > 0) fixedSize else uint(b, stsz.data + 12 + sample * 4)
                 if (offset < 0 || size <= 0 || offset > fileSize - size) throw Invalid()
@@ -250,6 +266,7 @@ internal class Mp4CacheIndex(
         }
         if (sample != samples || !durations.exhausted() || compositions?.exhausted() == false) throw Invalid()
         flush()
+        if (keys != null) videoKeys = keys.sorted().toLongArray()
         return groups.sortedBy { it.startMs }
     }
 

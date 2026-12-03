@@ -448,14 +448,14 @@ private fun PlayerTransport(
     modifier: Modifier = Modifier, onInteraction: () -> Unit = {},
 ) {
     Row(modifier.padding(vertical = if (compact) 0.dp else 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onInteraction(); engine.seekTo((state.positionMs - 10_000).coerceAtLeast(0)) }, enabled = controllable && engine.capabilities.seek && state.seekable, colors = playerIconButtonColors()) { Icon(Icons.Outlined.Replay10, "后退十秒") }
+        IconButton(onClick = { onInteraction(); engine.seekBy(-10_000) }, enabled = controllable && engine.capabilities.seek && state.seekable, colors = playerIconButtonColors()) { Icon(Icons.Outlined.Replay10, "后退十秒") }
         Spacer(Modifier.width(if (compact) 12.dp else 26.dp))
         val playing = state.phase == PlaybackPhase.PLAYING || state.phase == PlaybackPhase.BUFFERING
         FilledIconButton(onClick = { onInteraction(); if (playing) engine.pause() else engine.play() }, enabled = controllable, modifier = Modifier.size(if (compact) 44.dp else 58.dp)) {
             Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "暂停" else "播放", Modifier.size(30.dp))
         }
         Spacer(Modifier.width(if (compact) 12.dp else 26.dp))
-        IconButton(onClick = { onInteraction(); engine.seekTo(state.positionMs + 10_000) }, enabled = controllable && engine.capabilities.seek && state.seekable, colors = playerIconButtonColors()) { Icon(Icons.Outlined.Forward10, "前进十秒") }
+        IconButton(onClick = { onInteraction(); engine.seekBy(10_000) }, enabled = controllable && engine.capabilities.seek && state.seekable, colors = playerIconButtonColors()) { Icon(Icons.Outlined.Forward10, "前进十秒") }
     }
 }
 

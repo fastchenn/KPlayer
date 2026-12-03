@@ -104,6 +104,7 @@ interface PlayerEngine {
     /** Close the current media while leaving the engine reusable. */
     fun stop()
     fun seekTo(positionMs: Long)
+    fun seekBy(deltaMs: Long) = seekTo((state.value.positionMs + deltaMs).coerceAtLeast(0))
     fun setSpeed(speed: Float)
     fun selectTrack(type: TrackType, trackId: String?)
     /** Terminal cleanup, called when the engine is discarded. */

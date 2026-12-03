@@ -78,6 +78,8 @@ internal class LoopbackMediaSource(
     fun timelineSnapshot() = cachedReader?.timelineSnapshot()
     fun nativeSeek() { cachedReader?.nativeSeek() }
 
+    val seekPoints get() = cachedReader?.seekPoints
+
     fun prepareSeek() { cachedReader?.prepareSeek() }
 
     init {

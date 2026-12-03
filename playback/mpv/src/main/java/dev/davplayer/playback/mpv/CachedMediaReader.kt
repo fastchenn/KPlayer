@@ -75,6 +75,8 @@ internal class CachedMediaReader(
     private val playedCoverage = PlayedTimeCoverage()
     private var containerIndex: ContainerCacheIndex? = null
     private var containerIndexKey: String? = null
+    @Volatile var seekPoints: CachedSeekPoints? = null
+        private set
 
     /** Capture with the native sample, before an IO worker or a seek can change its meaning. */
     fun timelineSnapshot(): CacheReadSnapshot = synchronized(deliveredLock) {
@@ -92,6 +94,7 @@ internal class CachedMediaReader(
         val current = snapshot.seekEpoch == seekEpoch && snapshot.playbackEpoch == playbackEpoch
         val played = playedCoverage.observe(snapshot.playbackEpoch, sample.takeIf { current && snapshot.eligible })
         if (containerIndexKey != media.key) {
+            seekPoints = null
             containerIndexKey = media.key
             val read = { position: Long, count: Int -> cache.readRange(media.key, position, count) }
             val missing = { position: Long, count: Int -> requestIndexBytes(meta, position, count) }
@@ -105,6 +108,8 @@ internal class CachedMediaReader(
             val available = cache.byteRanges(media.key)
             val proofs = if (index.ready && coversBytes(available, 0, media.size)) emptyList()
                 else index.proofs(available, durationMs, sample?.originMs ?: 0)
+            if (index.ready && sample != null && generation == cache.generation())
+                seekPoints = CachedSeekPoints(index.videoKeyframesMs(), sample.originMs)
             if (generation == cache.generation()) cache.retainMetadata(this, media.key, index.metadataRanges())
             proofs
         }.orEmpty()
@@ -156,7 +161,13 @@ internal class CachedMediaReader(
     private fun delivered(position: Long, count: Int) {
         if (count <= 0) return
         synchronized(deliveredLock) {
-            delivered = mergeByteRanges(delivered + CachedByteRange(position, position + count))
+            val end = position + count
+            val last = delivered.lastOrNull()
+            if (last != null && position >= last.start && position <= last.end) {
+                if (end > last.end) delivered = delivered.dropLast(1) + CachedByteRange(last.start, end)
+                return
+            }
+            delivered = mergeByteRanges(delivered + CachedByteRange(position, end))
             if (delivered.size > 256) { delivered = emptyList(); timelineEligible = false }
         }
     }
@@ -192,6 +203,7 @@ internal class CachedMediaReader(
             startReadAhead(meta, range.first, epoch)
             readAhead
         } else null
+        val diskBuffer = lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
         var headersSent = false
         var position = range.first
         try {
@@ -201,31 +213,47 @@ internal class CachedMediaReader(
                 var from = (position - blockStart).toInt()
                 val length = minOf(PlaybackDiskCache.BLOCK_BYTES.toLong(), size - blockStart).toInt()
                 val to = minOf(length.toLong(), range.last - blockStart + 1).toInt()
-                val slice = if (from == 0 && to == length) null else cache.readSlice(meta.media.key, index, from, to, length)
-                val prefix = if (slice != null) slice else
-                    cache.readPrefix(meta.media.key, index, length) ?: synchronized(held) { held[index] } ?: ByteArray(0)
-                if (stopped() || epoch != seekEpoch) break
-                if (slice != null || prefix.size >= to) {
-                    if (!headersSent) { output.write(headers); headersSent = true }
-                    delivered(position, to - from)
-                    output.write(prefix, if (slice != null) 0 else from, to - from)
-                } else {
-                    val download = synchronized(readAheadLock) {
-                        if (stopped() || epoch != seekEpoch) return true
-                        download(meta, index, length, prefix)
-                    }
-                    while (from < to && !stopped() && epoch == seekEpoch) {
-                        val available = synchronized(download.monitor) {
-                            while (download.available <= from && !download.complete && !stopped() && epoch == seekEpoch) download.monitor.wait(250)
-                            if (download.available <= from) download.error?.let { throw it }
-                            minOf(download.available, to)
+                val disk = cache.openSlice(meta.media.key, index, from, to, length)
+                if (disk != null) {
+                    // Send the first packets immediately, without copying a whole 2 MiB block
+                    // or holding the cache lock while the decoder consumes the socket.
+                    disk.use { input ->
+                        val buffer = diskBuffer.value
+                        while (from < to) {
+                            if (stopped() || epoch != seekEpoch) return true
+                            val count = minOf(buffer.size, to - from)
+                            input.readFully(buffer, 0, count)
+                            if (!headersSent) { output.write(headers); headersSent = true }
+                            output.write(buffer, 0, count)
+                            delivered(blockStart + from, count)
+                            from += count
                         }
-                        if (stopped() || epoch != seekEpoch) return true
-                        if (available <= from) throw IOException("Incomplete media block")
+                    }
+                } else {
+                    val prefix = synchronized(held) { held[index] } ?: cache.readPrefix(meta.media.key, index, length) ?: ByteArray(0)
+                    if (stopped() || epoch != seekEpoch) return true
+                    if (prefix.size >= to) {
                         if (!headersSent) { output.write(headers); headersSent = true }
-                        delivered(blockStart + from, available - from)
-                        output.write(download.bytes, from, available - from)
-                        from = available
+                        output.write(prefix, from, to - from)
+                        delivered(position, to - from)
+                    } else {
+                        val download = synchronized(readAheadLock) {
+                            if (stopped() || epoch != seekEpoch) return true
+                            download(meta, index, length, prefix)
+                        }
+                        while (from < to && !stopped() && epoch == seekEpoch) {
+                            val available = synchronized(download.monitor) {
+                                while (download.available <= from && !download.complete && !stopped() && epoch == seekEpoch) download.monitor.wait(250)
+                                if (download.available <= from) download.error?.let { throw it }
+                                minOf(download.available, to)
+                            }
+                            if (stopped() || epoch != seekEpoch) return true
+                            if (available <= from) throw IOException("Incomplete media block")
+                            if (!headersSent) { output.write(headers); headersSent = true }
+                            delivered(blockStart + from, available - from)
+                            output.write(download.bytes, from, available - from)
+                            from = available
+                        }
                     }
                 }
                 position = blockStart + to
