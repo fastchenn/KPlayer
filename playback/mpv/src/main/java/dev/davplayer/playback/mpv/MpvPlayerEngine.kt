@@ -207,14 +207,14 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
         val native = client ?: return
         val current = state.value
         val diskRange = current.cachedRanges.firstOrNull { targetMs in it.startMs until it.endMs }
-        val key = if (diskRange != null && !desiredPause && current.positionKnown &&
+        val landing = if (diskRange != null && !desiredPause && current.positionKnown &&
             targetMs > 0 && targetMs != current.durationMs)
             source?.seekPoints?.near(targetMs, current.positionMs, diskRange) else null
         // For a disk hit, let mpv use *any* retained packet range. If it needs bytes,
         // its new open-ended request moves the disk reader and the read-ahead window.
         val reuseBuffer = diskRange != null || (current.positionKnown && native.canSeekInBuffer(current.positionMs, targetMs))
         if (!reuseBuffer) source?.prepareSeek()
-        native.seek(key ?: targetMs, reuseBuffer, keyframe = key != null)
+        native.seek(landing ?: targetMs, reuseBuffer)
     }
 
     override fun setSpeed(speed: Float) {

@@ -51,12 +51,13 @@ class Mp4CacheIndexTest {
 
     @Test fun cachedSeeksRespectOriginSmallMovesSparseKeysAndWhiteBarEdges() {
         val points = CachedSeekPoints(longArrayOf(500, 5_500, 10_500, 20_500), originMs = 500)
-        val white = CachedTimeRange(4_800, 10_001)
-        assertEquals(10_000L, points.near(9_450, 0, white))
-        assertEquals(5_000L, points.near(5_250, 15_000, white))
+        val white = CachedTimeRange(4_800, 10_300)
+        assertEquals(10_150L, points.near(9_450, 0, white))
+        assertNull(points.near(5_250, 15_000, white))
         assertNull(points.near(9_450, 9_000, white))
         assertNull(points.near(7_500, 0, white))
         assertNull(points.near(9_450, 0, CachedTimeRange(4_800, 10_000)))
+        assertNull(points.near(9_450, 0, CachedTimeRange(4_800, 10_100)))
     }
 
     @Test fun actualUncachedMiddleIsNeverFilledByAnAverageBitrateEstimate() {

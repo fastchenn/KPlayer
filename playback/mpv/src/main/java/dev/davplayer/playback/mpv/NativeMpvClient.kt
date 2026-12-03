@@ -75,17 +75,14 @@ internal class NativeMpvClient(
             currentMs >= it.startMs && currentMs < it.endMs && targetMs >= it.startMs && targetMs < it.endMs
         }
 
-    fun seek(positionMs: Long, reuseBuffer: Boolean = false, keyframe: Boolean = false) {
+    fun seek(positionMs: Long, reuseBuffer: Boolean = false) {
         if (!reuseBuffer && !seekCacheDisabled) {
             // The next HTTP byte request reanchors persistent read-ahead after an out-of-buffer seek.
             seekCacheDisabled = true
             MPVLib.setPropertyString("demuxer-seekable-cache", "no")
         }
         if (reuseBuffer && seekCacheDisabled) playbackRestarted()
-        // An indexed key can lie between integer milliseconds. Step just past its timestamp
-        // so demuxers rounding a backward seek do not choose the preceding GOP.
-        val seconds = (positionMs + if (keyframe) 1 else 0) / 1000.0
-        MPVLib.command(arrayOf("seek", seconds.toString(), if (keyframe) "absolute+keyframes" else "absolute+exact"))
+        MPVLib.command(arrayOf("seek", (positionMs / 1000.0).toString(), "absolute+exact"))
     }
     fun playbackRestarted() {
         if (seekCacheDisabled) {
