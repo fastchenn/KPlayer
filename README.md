@@ -2,9 +2,9 @@
 
 K Player 是一款中文深色界面的安卓 WebDAV 视频播放器，使用 libmpv 播放内核。正式 APK 支持 **ARM64（arm64-v8a）**，最低 Android 8.0。
 
-[下载 0.4.0 APK](https://github.com/fastchenn/KPlayer/releases/download/v0.4.0/k-player-0.4.0-arm64.apk) · [发布说明、签名和校验文件](https://github.com/fastchenn/KPlayer/releases/tag/v0.4.0)
+[下载 0.4.1 APK](https://github.com/fastchenn/KPlayer/releases/download/v0.4.1/k-player-0.4.1-arm64.apk) · [发布说明、签名和校验文件](https://github.com/fastchenn/KPlayer/releases/tag/v0.4.1)
 
-0.3.1–0.3.9 及使用同一签名证书的测试包可覆盖升级并保留应用数据。0.2.5 和 0.3.0 使用不同签名。若提示签名冲突，请保留原应用，卸载会清除连接、观看记录、设置和缓存。
+0.3.1–0.4.0 及使用同一签名证书的测试包可覆盖升级并保留应用数据。0.2.5 和 0.3.0 使用不同签名。若提示签名冲突，请保留原应用，卸载会清除连接、观看记录、设置和缓存。
 
 ## 界面预览
 
@@ -41,7 +41,7 @@ K Player 是一款中文深色界面的安卓 WebDAV 视频播放器，使用 li
 
 - `app/` 包含 Compose 界面、WebDAV 和观看记录。`playback/api/` 定义播放器接口，`playback/mpv/` 实现 libmpv 播放和持久缓存。
 - 本地构建需要 JDK 17、Android SDK 35 和 Build Tools 35.0.0。生成测试媒体还需要 FFmpeg 和 ffprobe。详见[开发与测试](docs/DEVELOPMENT.md)。
-- 正式发布通过 GitHub Actions 使用固定证书签名。参见[发布流程](docs/GITHUB_RELEASE.md)和 [0.4.0 验证记录](docs/verification/v0.4.0.md)。
+- 正式发布通过 GitHub Actions 使用固定证书签名。参见[发布流程](docs/GITHUB_RELEASE.md)和 [0.4.1 验证记录](docs/verification/v0.4.1.md)。
 
 ## 许可与源码
 

@@ -4,7 +4,7 @@ GitHub 仓库是源码的维护入口，不需要在本机同步、编译或上�
 
 ## 当前版本
 
-当前源码版本为 0.4.0 / 18，发布页提供签名 APK、原生对应源码和 SHA-256 校验文件。安装包沿用 0.3.1 的固定证书，可覆盖安装 0.3.9 及同证书版本。详见 [0.4.0 发布页](https://github.com/fastchenn/KPlayer/releases/tag/v0.4.0)和[验证记录](verification/v0.4.0.md)。
+当前源码版本为 0.4.1 / 19，发布页提供签名 APK、原生对应源码和 SHA-256 校验文件。安装包沿用 0.3.1 的固定证书，可覆盖安装 0.4.0 及同证书版本。详见 [0.4.1 发布页](https://github.com/fastchenn/KPlayer/releases/tag/v0.4.1)和[验证记录](verification/v0.4.1.md)。
 
 ## 0.3.9 历史验证
 
