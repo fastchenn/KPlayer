@@ -53,6 +53,7 @@ internal class CachedMediaReader(
         Thread(runnable, "KPlayer-read-ahead").apply { isDaemon = true }
     }
     private val readAheadLock = Object()
+    private val precacheBytes = request.precacheBytes?.takeIf { it >= PlaybackDiskCache.BLOCK_BYTES }
     private class ReadAhead(val epoch: Long, val position: Long, val scope: MediaFetchScope = MediaFetchScope()) {
         val owned = ConcurrentHashMap<Long, Download>()
         @Volatile var finished = false
@@ -62,6 +63,7 @@ internal class CachedMediaReader(
     @Volatile private var readAhead: ReadAhead? = null
     @Volatile private var seekEpoch = 0L
     @Volatile private var consumedPosition = 0L
+    @Volatile private var playbackOffset: Long? = null
     @Volatile private var closed = false
     @Volatile private var metadata: Metadata? = null
     private var probed = false
@@ -73,6 +75,8 @@ internal class CachedMediaReader(
     private val playedCoverage = PlayedTimeCoverage()
     private var containerIndex: ContainerCacheIndex? = null
     private var containerIndexKey: String? = null
+    @Volatile var seekPoints: CachedSeekPoints? = null
+        private set
 
     /** Capture with the native sample, before an IO worker or a seek can change its meaning. */
     fun timelineSnapshot(): CacheReadSnapshot = synchronized(deliveredLock) {
@@ -90,6 +94,7 @@ internal class CachedMediaReader(
         val current = snapshot.seekEpoch == seekEpoch && snapshot.playbackEpoch == playbackEpoch
         val played = playedCoverage.observe(snapshot.playbackEpoch, sample.takeIf { current && snapshot.eligible })
         if (containerIndexKey != media.key) {
+            seekPoints = null
             containerIndexKey = media.key
             val read = { position: Long, count: Int -> cache.readRange(media.key, position, count) }
             val missing = { position: Long, count: Int -> requestIndexBytes(meta, position, count) }
@@ -103,9 +108,20 @@ internal class CachedMediaReader(
             val available = cache.byteRanges(media.key)
             val proofs = if (index.ready && coversBytes(available, 0, media.size)) emptyList()
                 else index.proofs(available, durationMs, sample?.originMs ?: 0)
+            if (index.ready && sample != null && generation == cache.generation())
+                seekPoints = CachedSeekPoints(index.videoKeyframesMs(), sample.originMs)
             if (generation == cache.generation()) cache.retainMetadata(this, media.key, index.metadataRanges())
             proofs
         }.orEmpty()
+        if (precacheBytes != null && current && sample?.positionMs != null) {
+            val offset = containerIndex?.playbackOffset(sample.positionMs, sample.originMs)
+            if (offset != null) synchronized(readAheadLock) {
+                if (snapshot.seekEpoch == seekEpoch && snapshot.playbackEpoch == playbackEpoch) {
+                    playbackOffset = offset
+                    readAheadLock.notifyAll()
+                }
+            }
+        }
         val fallback = containerIndex?.ready != true && current && snapshot.eligible
         return cache.timelineState(media.key, if (fallback) observed + played else emptyList(),
             if (fallback) snapshot.bytes else emptyList(), generation, indexed, durationMs)
@@ -145,7 +161,13 @@ internal class CachedMediaReader(
     private fun delivered(position: Long, count: Int) {
         if (count <= 0) return
         synchronized(deliveredLock) {
-            delivered = mergeByteRanges(delivered + CachedByteRange(position, position + count))
+            val end = position + count
+            val last = delivered.lastOrNull()
+            if (last != null && position >= last.start && position <= last.end) {
+                if (end > last.end) delivered = delivered.dropLast(1) + CachedByteRange(last.start, end)
+                return
+            }
+            delivered = mergeByteRanges(delivered + CachedByteRange(position, end))
             if (delivered.size > 256) { delivered = emptyList(); timelineEligible = false }
         }
     }
@@ -181,6 +203,7 @@ internal class CachedMediaReader(
             startReadAhead(meta, range.first, epoch)
             readAhead
         } else null
+        val diskBuffer = lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
         var headersSent = false
         var position = range.first
         try {
@@ -190,29 +213,47 @@ internal class CachedMediaReader(
                 var from = (position - blockStart).toInt()
                 val length = minOf(PlaybackDiskCache.BLOCK_BYTES.toLong(), size - blockStart).toInt()
                 val to = minOf(length.toLong(), range.last - blockStart + 1).toInt()
-                val prefix = cache.readPrefix(meta.media.key, index, length) ?: synchronized(held) { held[index] } ?: ByteArray(0)
-                if (stopped() || epoch != seekEpoch) break
-                if (prefix.size >= to) {
-                    if (!headersSent) { output.write(headers); headersSent = true }
-                    delivered(position, to - from)
-                    output.write(prefix, from, to - from)
-                } else {
-                    val download = synchronized(readAheadLock) {
-                        if (stopped() || epoch != seekEpoch) return true
-                        download(meta, index, length, prefix)
-                    }
-                    while (from < to && !stopped() && epoch == seekEpoch) {
-                        val available = synchronized(download.monitor) {
-                            while (download.available <= from && !download.complete && !stopped() && epoch == seekEpoch) download.monitor.wait(250)
-                            if (download.available <= from) download.error?.let { throw it }
-                            minOf(download.available, to)
+                val disk = cache.openSlice(meta.media.key, index, from, to, length)
+                if (disk != null) {
+                    // Send the first packets immediately, without copying a whole 2 MiB block
+                    // or holding the cache lock while the decoder consumes the socket.
+                    disk.use { input ->
+                        val buffer = diskBuffer.value
+                        while (from < to) {
+                            if (stopped() || epoch != seekEpoch) return true
+                            val count = minOf(buffer.size, to - from)
+                            input.readFully(buffer, 0, count)
+                            if (!headersSent) { output.write(headers); headersSent = true }
+                            output.write(buffer, 0, count)
+                            delivered(blockStart + from, count)
+                            from += count
                         }
-                        if (stopped() || epoch != seekEpoch) return true
-                        if (available <= from) throw IOException("Incomplete media block")
+                    }
+                } else {
+                    val prefix = synchronized(held) { held[index] } ?: cache.readPrefix(meta.media.key, index, length) ?: ByteArray(0)
+                    if (stopped() || epoch != seekEpoch) return true
+                    if (prefix.size >= to) {
                         if (!headersSent) { output.write(headers); headersSent = true }
-                        delivered(blockStart + from, available - from)
-                        output.write(download.bytes, from, available - from)
-                        from = available
+                        output.write(prefix, from, to - from)
+                        delivered(position, to - from)
+                    } else {
+                        val download = synchronized(readAheadLock) {
+                            if (stopped() || epoch != seekEpoch) return true
+                            download(meta, index, length, prefix)
+                        }
+                        while (from < to && !stopped() && epoch == seekEpoch) {
+                            val available = synchronized(download.monitor) {
+                                while (download.available <= from && !download.complete && !stopped() && epoch == seekEpoch) download.monitor.wait(250)
+                                if (download.available <= from) download.error?.let { throw it }
+                                minOf(download.available, to)
+                            }
+                            if (stopped() || epoch != seekEpoch) return true
+                            if (available <= from) throw IOException("Incomplete media block")
+                            if (!headersSent) { output.write(headers); headersSent = true }
+                            delivered(blockStart + from, available - from)
+                            output.write(download.bytes, from, available - from)
+                            from = available
+                        }
                     }
                 }
                 position = blockStart + to
@@ -305,6 +346,7 @@ internal class CachedMediaReader(
             if (previous != null && previous.epoch == epoch && previous.position == position && !previous.finished && !previous.scope.cancelled) return
             previous?.let { it.scope.cancel(); finishAhead(it) }
             consumedPosition = position
+            playbackOffset = null
             val run = ReadAhead(epoch, position)
             readAhead = run
             // Reserve before serving so playback joins this download instead of duplicating it.
@@ -316,6 +358,16 @@ internal class CachedMediaReader(
 
     private fun aheadStopped(run: ReadAhead) = stopped() || run.scope.cancelled || run.epoch != seekEpoch ||
         !cache.enabled || cache.generation() != generation
+
+    private fun precacheEnd(size: Long): Long {
+        val limit = precacheBytes ?: return size
+        // If a container has no time-to-byte index, use the foreground demuxer's byte cursor.
+        val position = playbackOffset?.coerceAtMost(consumedPosition) ?: consumedPosition
+        val end = position + minOf(limit, size - position)
+        if (end == size) return size
+        // Leave the next block unreserved at the boundary so demand reads can start it.
+        return end / PlaybackDiskCache.BLOCK_BYTES * PlaybackDiskCache.BLOCK_BYTES
+    }
 
     private fun reserve(run: ReadAhead, meta: Metadata, index: Long): Download? {
         val start = index * PlaybackDiskCache.BLOCK_BYTES
@@ -334,6 +386,15 @@ internal class CachedMediaReader(
         var failures = 0
         try {
             while (cursor < meta.media.size && !aheadStopped(run)) {
+                val maxEnd = synchronized(readAheadLock) {
+                    var end = precacheEnd(meta.media.size)
+                    while (cursor >= end && !aheadStopped(run)) {
+                        readAheadLock.wait(250)
+                        end = precacheEnd(meta.media.size)
+                    }
+                    end
+                }
+                if (aheadStopped(run)) break
                 val index = cursor / PlaybackDiskCache.BLOCK_BYTES
                 val block = reserve(run, meta, index)
                 if (block == null) { cursor = minOf((index + 1) * PlaybackDiskCache.BLOCK_BYTES, meta.media.size); continue }
@@ -348,8 +409,8 @@ internal class CachedMediaReader(
                 }
                 val start = index * PlaybackDiskCache.BLOCK_BYTES + block.available
                 // Skip existing cache spans with a new request, rather than download them again.
-                val nextCached = cache.nextCachedStart(meta.media.key, start)
-                val end = minOf(meta.media.size, nextCached ?: meta.media.size) - 1
+                val contiguousEnd = cache.nextCachedStart(meta.media.key, start) ?: meta.media.size
+                val end = minOf(maxEnd, contiguousEnd) - 1
                 val headers = mutableMapOf("range" to "bytes=$start-$end")
                 (meta.etag?.takeUnless { it.startsWith("W/", true) } ?: meta.modified)?.let { headers["if-range"] = it }
                 try {
@@ -367,7 +428,9 @@ internal class CachedMediaReader(
                             200 -> {
                                 if (body.contentLength() >= 0 && body.contentLength() != meta.media.size) throw SourceChanged()
                                 absolute = 0
-                                end
+                                // Read this unseekable response only as the window opens. Reopening it
+                                // at every window boundary would download the entire prefix again.
+                                contiguousEnd - 1
                             }
                             else -> throw IOException("Media HTTP ${response.code}")
                         }
@@ -385,7 +448,8 @@ internal class CachedMediaReader(
                             while (absolute <= limit && !aheadStopped(run)) {
                                 // Never evict unread ahead data to make space for still later data.
                                 synchronized(readAheadLock) {
-                                    while (absolute - consumedPosition >= cache.readAheadBudget() && !aheadStopped(run))
+                                    while (!aheadStopped(run) && (absolute - consumedPosition >= cache.readAheadBudget() ||
+                                            absolute >= precacheEnd(meta.media.size)))
                                         readAheadLock.wait(250)
                                 }
                                 if (aheadStopped(run)) break
@@ -403,7 +467,7 @@ internal class CachedMediaReader(
                                 cursor = absolute
                                 val complete = offset + count == current.bytes.size
                                 // Reserve before publishing the final bytes, so the foreground cannot race it.
-                                if (complete) reserve(run, meta, currentIndex + 1)
+                                if (complete && absolute < precacheEnd(meta.media.size)) reserve(run, meta, currentIndex + 1)
                                 synchronized(current.monitor) { current.available = offset + count; current.monitor.notifyAll() }
                                 if (complete) {
                                     synchronized(held) { held[currentIndex] = current.bytes }

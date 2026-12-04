@@ -32,6 +32,19 @@ class PlaybackDiskCacheTest {
         assertNotNull(cache.read(key, 2, 3))
     }
 
+    @Test fun aSeekCanReadAnOpenExtentEvenWhenTheCacheEvictsItsBlock() {
+        val cache = PlaybackDiskCache(temporary.newFolder(), maxBytes = 4)
+        val data = byteArrayOf(1, 2, 3, 4)
+        cache.put(key, 0, data, cache.generation())
+        assertNull(cache.openSlice(key, 0, 2, 5, 6))
+        cache.openSlice(key, 0, 2, 4, 4)!!.use { open ->
+            cache.put(key, 1, data, cache.generation())
+            assertNull(cache.openSlice(key, 0, 0, 4, 4))
+            assertEquals(3, open.read())
+            assertEquals(4, open.read())
+        }
+    }
+
     @Test fun reducingTheLimitTrimsExistingDataImmediately() {
         val cache = PlaybackDiskCache(temporary.newFolder(), maxBytes = 9)
         repeat(3) { cache.put(key, it.toLong(), ByteArray(3), cache.generation()) }

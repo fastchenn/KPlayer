@@ -242,6 +242,20 @@ class PlaybackDiskCache(
         } catch (_: IOException) { remove(name); null }
     }
 
+    /** Open a verified extent under the LRU lock. Its descriptor survives concurrent eviction. */
+    internal fun openSlice(key: String, block: Long, from: Int, to: Int, expectedBytes: Int): RandomAccessFile? = synchronized(lock) {
+        if (!enabled || from < 0 || from >= to || to > expectedBytes) return null
+        initialize()
+        val file = entries[blockName(key, block)]?.file ?: return null
+        if (file.length() !in to.toLong()..expectedBytes.toLong()) return null
+        val input = try { RandomAccessFile(file, "r") } catch (_: IOException) { return null }
+        try {
+            input.seek(from.toLong())
+            file.setLastModified(System.currentTimeMillis())
+            input
+        } catch (_: IOException) { input.close(); null }
+    }
+
     /** Append only contiguous bytes. No sparse holes may ever be returned as cached data. */
     internal fun append(key: String, block: Long, position: Int, data: ByteArray, offset: Int, count: Int, generation: Long): Boolean = synchronized(lock) {
         if (!enabled || epoch != generation || count <= 0) return false
