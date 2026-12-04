@@ -11,20 +11,24 @@ internal class HoldToDoubleSpeed(private val engine: PlayerEngine) {
     var active by mutableStateOf(false)
         private set
     private var previousSpeed: Float? = null
+    private var mediaId: String? = null
 
-    fun start() {
+    fun start(selectedSpeed: Float? = null) {
+        val state = engine.state.value
         if (active || !engine.capabilities.speed ||
-            engine.state.value.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)
+            state.phase !in setOf(PlaybackPhase.PLAYING, PlaybackPhase.BUFFERING)
         ) return
-        previousSpeed = engine.state.value.speed
+        mediaId = state.mediaId
+        previousSpeed = selectedSpeed ?: state.speed
         active = true
-        engine.setSpeed(2f)
+        if (previousSpeed != 2f) engine.setSpeed(2f)
     }
 
     fun stop() {
         val speed = previousSpeed ?: return
         previousSpeed = null
         active = false
-        engine.setSpeed(speed)
+        if (speed != 2f && engine.state.value.mediaId == mediaId) engine.setSpeed(speed)
+        mediaId = null
     }
 }

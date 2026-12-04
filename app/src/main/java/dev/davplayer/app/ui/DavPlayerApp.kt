@@ -68,6 +68,7 @@ fun DavPlayerApp(model: AppViewModel = viewModel()) {
         state.video != null -> PlayerScreen(
             target = state.video!!, engine = model.engine, state = playback, onBack = model::back,
             onLoadEpisodeDirectory = model::loadEpisodeDirectory, onSelectEpisode = model::selectEpisode,
+            selectedSpeed = state.playbackSpeed, onSpeedSelected = model::setPlaybackSpeed,
         )
         else -> Scaffold(
             containerColor = CanvasColor,
@@ -125,6 +126,7 @@ fun DavPlayerApp(model: AppViewModel = viewModel()) {
                         state, model::setPreferHardware, model::setRememberPosition,
                         model::setPlaybackCacheEnabled, model::setPlaybackCacheSizeGb, model::clearPlaybackCache,
                         model::setLibraryText, navigationPadding,
+                        onPrecacheSizeGb = model::setPlaybackPrecacheSizeGb,
                     )
                 }
             }

@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Surface
 import dev.davplayer.playback.api.*
 import `is`.xyz.mpv.MPVLib
@@ -43,6 +44,9 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
     private var request: PlaybackRequest? = null
     private var generation = 0L
     private var desiredPause = false
+    private var lastSeekTargetMs: Long? = null
+    private var lastSeekUptimeMs = 0L
+    private val dispatchSeek = Runnable { lastSeekTargetMs?.let(::applySeek) }
     private var released = false
     private var networkError: String? = null
     private var speedMeter = NetworkSpeedMeter()
@@ -183,10 +187,34 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
         if (availability is EngineAvailability.Available) publish()
     }
 
+    override fun seekBy(deltaMs: Long) {
+        val base = lastSeekTargetMs?.takeIf { SystemClock.uptimeMillis() - lastSeekUptimeMs <= 350 }
+            ?: state.value.positionMs
+        seekTo((base + deltaMs).coerceAtLeast(0))
+    }
+
     override fun seekTo(positionMs: Long) {
+        if (released || client == null || !state.value.seekable) return
+        lastSeekTargetMs = positionMs.coerceIn(0, state.value.durationMs ?: Long.MAX_VALUE)
+        lastSeekUptimeMs = SystemClock.uptimeMillis()
+        // Multiple inputs delivered together should only restart the decoder at the final target.
+        main.removeCallbacks(dispatchSeek)
+        main.post(dispatchSeek)
+    }
+
+    private fun applySeek(targetMs: Long) {
         if (released || !state.value.seekable) return
-        source?.prepareSeek()
-        client?.seek(positionMs.coerceIn(0, state.value.durationMs ?: Long.MAX_VALUE))
+        val native = client ?: return
+        val current = state.value
+        val diskRange = current.cachedRanges.firstOrNull { targetMs in it.startMs until it.endMs }
+        val landing = if (diskRange != null && !desiredPause && current.positionKnown &&
+            targetMs > 0 && targetMs != current.durationMs)
+            source?.seekPoints?.near(targetMs, current.positionMs, diskRange) else null
+        // For a disk hit, let mpv use *any* retained packet range. If it needs bytes,
+        // its new open-ended request moves the disk reader and the read-ahead window.
+        val reuseBuffer = diskRange != null || (current.positionKnown && native.canSeekInBuffer(current.positionMs, targetMs))
+        if (!reuseBuffer) source?.prepareSeek()
+        native.seek(landing ?: targetMs, reuseBuffer)
     }
 
     override fun setSpeed(speed: Float) {
@@ -220,14 +248,15 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
 
     private fun refreshTracks() {
         val native = client ?: return
-        val tracks = native.tracks()
+        var tracks = native.tracks()
         if (!subtitleSelectionChanged) {
             tracks.firstOrNull { it.type == TrackType.SUBTITLE && it.external }?.let {
                 native.select(TrackType.SUBTITLE, it.id)
                 subtitleSelectionChanged = true
+                tracks = native.tracks()
             }
         }
-        reducer.tracks(native.tracks())
+        reducer.tracks(tracks)
     }
 
     override fun release() {
@@ -248,6 +277,8 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
     private fun abandonFocus() { audio.abandonAudioFocusRequest(focusRequest); hasFocus = false }
 
     private fun disposeSession() {
+        main.removeCallbacks(dispatchSeek)
+        lastSeekTargetMs = null
         refreshCachedTimeline(finalSnapshot = true)
         generation++ // Ignore queued callbacks belonging to the old file.
         main.removeCallbacks(speedPolling)

@@ -1,17 +1,28 @@
 package dev.davplayer.playback.mpv
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.PixelCopy
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davplayer.playback.api.*
+import `is`.xyz.mpv.MPVLib
 import java.io.Closeable
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,6 +30,176 @@ import org.junit.Test
 class CacheTimelineDeviceTest {
     @Test fun threeHourMp4CompletesWhilePausedAndSeeksOffline() = verify("mp4")
     @Test fun threeHourMatroskaCompletesWhilePausedAndSeeksOffline() = verify("mkv")
+
+    @Test fun speedChangesKeepTheAudioFilterAndBufferedSeekAvoidsAByteSeek() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val content = instrumentation.context.assets.open("timeline-vbr.mp4").use { it.readBytes() }
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MpvTestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MpvTestActivity
+        val directory = File(instrumentation.targetContext.cacheDir, "speed-and-seek-${System.nanoTime()}")
+        var engine: MpvPlayerEngine? = null
+        fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
+        fun await(message: String, condition: () -> Boolean) {
+            val deadline = System.nanoTime() + 15_000_000_000L
+            while (System.nanoTime() < deadline) {
+                if (condition()) return
+                Thread.sleep(40)
+            }
+            throw AssertionError("$message: ${engine?.state?.value}")
+        }
+        fun byteSeeks(): Int {
+            var count = -1
+            onMain {
+                val json = MPVLib.getPropertyString("demuxer-cache-state") ?: return@onMain
+                count = JSONObject(json).optInt("debug-byte-level-seeks", -1)
+            }
+            return count
+        }
+        try {
+            await("Surface unavailable") { activity.video.holder.surface.isValid }
+            MediaServer(content).use { origin ->
+                onMain {
+                    engine = MpvPlayerEngine(activity, PlaybackDiskCache(directory))
+                    activity.bind(engine)
+                    engine!!.open(PlaybackRequest("speed-and-seek", origin.url, "fixture.mp4",
+                        preferHardware = false, sourceSizeBytes = content.size.toLong()))
+                }
+                val player = engine!!
+                await("Audio/video did not start") {
+                    player.state.value.phase == PlaybackPhase.PLAYING &&
+                        player.state.value.tracks.any { it.type == TrackType.AUDIO && it.selected }
+                }
+                for (speed in listOf(2f, 1f, 2f, 1f)) {
+                    val before = player.state.value.positionMs
+                    onMain { player.setSpeed(speed) }
+                    await("Playback stopped at speed $speed") {
+                        player.state.value.speed == speed && player.state.value.phase == PlaybackPhase.PLAYING &&
+                            player.state.value.positionMs > before + 250
+                    }
+                    onMain { assertTrue(MPVLib.getPropertyString("af").orEmpty().contains("scaletempo2")) }
+                }
+                onMain { player.pause() }
+                await("Expected both seek positions in the same demuxer buffer") {
+                    var inBuffer = false
+                    onMain { inBuffer = parseSeekableRanges(MPVLib.getPropertyString("demuxer-cache-state")).any {
+                        player.state.value.positionMs in it.startMs until it.endMs && 8_000L in it.startMs until it.endMs
+                    } }
+                    inBuffer
+                }
+                val before = byteSeeks()
+                assertTrue(before >= 0)
+                onMain { player.seekTo(8_000) }
+                await("Buffered seek did not reach its target") { abs(player.state.value.positionMs - 8_000) <= 250 }
+                assertEquals("Seeking inside mpv's buffer should reuse its packets", before, byteSeeks())
+            }
+        } finally { onMain { engine?.release(); activity.bind(null); activity.finish() } }
+    }
+
+    @Test fun partialDiskCacheShowsTheNewPictureAfterForwardBackwardAndRepeatedSeeksOffline() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val bytes = instrumentation.context.assets.open("seek-colours.mp4").use { it.readBytes() }
+        val activity = instrumentation.startActivitySync(Intent(context, MpvTestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MpvTestActivity
+        val directory = File(context.cacheDir, "visible-seek-${System.nanoTime()}")
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val main = Handler(Looper.getMainLooper())
+        var engine: MpvPlayerEngine? = null
+        fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
+        fun await(message: String, condition: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 20_000
+            while (!condition()) {
+                check(SystemClock.elapsedRealtime() < deadline) { "$message: ${engine?.state?.value}" }
+                Thread.sleep(15)
+            }
+        }
+        fun visibleColour(): Int {
+            val done = CountDownLatch(1)
+            val status = AtomicInteger(-1)
+            PixelCopy.request(activity.video, bitmap, { status.set(it); done.countDown() }, main)
+            check(done.await(2, TimeUnit.SECONDS))
+            if (status.get() != PixelCopy.SUCCESS) return Color.BLACK
+            val pixel = bitmap.getPixel(8, 8)
+            return Color.rgb(if (Color.red(pixel) > 140) 255 else 0,
+                if (Color.green(pixel) > 140) 255 else 0, if (Color.blue(pixel) > 140) 255 else 0)
+        }
+        try {
+            await("Surface unavailable") { activity.video.holder.surface.isValid }
+            MediaServer(bytes).use { origin ->
+                val cache = PlaybackDiskCache(directory)
+                val request = PlaybackRequest("visible-seek", origin.url, "seek-colours.mp4",
+                    preferHardware = false, sourceSizeBytes = bytes.size.toLong(), precacheBytes = 8L * 1024 * 1024)
+                // Fix the extent before opening mpv. An unrestricted loopback origin can
+                // download a short fixture completely while probing, invalidating the comparison.
+                LoopbackMediaSource(request, diskCache = cache).use { source ->
+                    val head = java.net.URL(source.url).openConnection() as java.net.HttpURLConnection
+                    try { head.requestMethod = "HEAD"; assertEquals(200, head.responseCode) }
+                    finally { head.disconnect() }
+                }
+                val key = cache.readMedia(PlaybackDiskCache.namespace(request))!!.key
+                val block = PlaybackDiskCache.BLOCK_BYTES
+                val tail = bytes.lastIndex / block
+                assertTrue(tail > 4)
+                for (n in listOf(0, 1, 2, 3, tail))
+                    cache.put(key, n.toLong(), bytes.copyOfRange(n * block, minOf((n + 1) * block, bytes.size)), cache.generation())
+                val requests = origin.requests.get()
+                origin.close()
+                val player = MpvPlayerEngine(activity, cache)
+                engine = player
+                onMain {
+                    activity.bind(player)
+                    player.open(request)
+                    MPVLib.setPropertyString("demuxer-max-bytes", "262144")
+                    MPVLib.setPropertyString("demuxer-max-back-bytes", "131072")
+                }
+                await("Expected a partial white bar containing the test targets") {
+                    val state = player.state.value
+                    state.cacheProgress?.reachedEnd == false && state.cachedRanges.any { it.startMs < 9_000 && it.endMs > 31_000 }
+                }
+                await("Opening yellow picture missing") { visibleColour() == Color.YELLOW }
+                var packetRanges = emptyList<CachedTimeRange>()
+                onMain { packetRanges = parseSeekableRanges(MPVLib.getPropertyString("demuxer-cache-state")) }
+                assertFalse("First seek must require the on-disk white bar", packetRanges.any { 19_450L in it.startMs until it.endMs })
+                val times = mutableListOf<Long>()
+                fun measure(target: Long, colour: Int, burst: Boolean = false, preciseReference: Boolean = false) {
+                    val started = SystemClock.elapsedRealtime()
+                    assertTrue(player.state.value.cachedRanges.any { target in it.startMs until it.endMs })
+                    onMain {
+                        if (preciseReference) {
+                            MPVLib.command(arrayOf("seek", (target / 1000.0).toString(), "absolute+exact"))
+                        } else if (burst) {
+                            player.seekTo(target - 20_000)
+                            player.seekBy(10_000)
+                            player.seekBy(10_000)
+                        } else player.seekTo(target)
+                    }
+                    await("New picture missing after seek to $target") { visibleColour() == colour }
+                    times.add(SystemClock.elapsedRealtime() - started)
+                    await("Position did not settle near $target") { abs(player.state.value.positionMs - target) <= 1_500 }
+                }
+                measure(19_450, Color.GREEN)
+                measure(9_450, Color.RED)
+                measure(29_450, Color.BLUE)
+                measure(19_450, Color.GREEN)
+                measure(9_450, Color.RED)
+                measure(29_450, Color.BLUE, burst = true)
+                val optimized = times.toList()
+                times.clear()
+                for ((target, colour) in listOf(19_450L to Color.GREEN, 9_450L to Color.RED, 29_450L to Color.BLUE,
+                    19_450L to Color.GREEN, 9_450L to Color.RED, 29_450L to Color.BLUE))
+                    measure(target, colour, preciseReference = true)
+                val timings = "visible cached seek ms: player=$optimized native-exact=$times"
+                android.util.Log.i("KPlayerSeekTest", timings)
+                instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", timings + "\n") })
+                assertTrue(timings, optimized.sorted()[optimized.size / 2] < 1_000)
+                assertEquals(requests, origin.requests.get())
+            }
+        } finally {
+            onMain { engine?.release(); activity.bind(null); activity.finish() }
+            bitmap.recycle()
+            directory.deleteRecursively()
+        }
+    }
 
     private fun verify(extension: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

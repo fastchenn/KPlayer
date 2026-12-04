@@ -4,10 +4,15 @@ import dev.davplayer.playback.api.CachedTimeRange
 import dev.davplayer.playback.api.PlaybackRequest
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -24,6 +29,8 @@ class CachedMediaReaderSeekTest {
         val release = CountDownLatch(1)
     }
     private val nextHeaders = AtomicReference<HeadersGate?>()
+    private val requestedRanges = LinkedBlockingQueue<String>()
+    private var honorsRange = true
     private val block = PlaybackDiskCache.BLOCK_BYTES
     private val size = 8L * block
     private val fetcher = object : MediaFetcher {
@@ -37,7 +44,14 @@ class CachedMediaReaderSeekTest {
                 .request(Request.Builder().url("https://example.test/video").build())
                 .protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .header("Content-Length", size.toString()).body(ByteArray(0).toResponseBody()).build().use(read)
-            val range = headers.getValue("range").removePrefix("bytes=").split('-')
+            val rangeHeader = headers.getValue("range")
+            requestedRanges.add(rangeHeader)
+            if (!honorsRange) {
+                return Response.Builder().request(Request.Builder().url("https://example.test/video").build())
+                    .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(ByteArray(size.toInt()).toResponseBody()).build().use(read)
+            }
+            val range = rangeHeader.removePrefix("bytes=").split('-')
             val start = range[0].toLong()
             val end = range[1].toLong()
             val response = Response.Builder().request(Request.Builder().url("https://example.test/video").build())
@@ -47,10 +61,59 @@ class CachedMediaReaderSeekTest {
             return response.use(read)
         }
     }
-    private fun reader(cache: PlaybackDiskCache, knownSize: Boolean = true) = CachedMediaReader(
-        PlaybackRequest("video", "https://example.test/video.mp4", "video.mp4", sourceSizeBytes = size.takeIf { knownSize }),
+    private fun reader(cache: PlaybackDiskCache, knownSize: Boolean = true, precacheBytes: Long? = null) = CachedMediaReader(
+        PlaybackRequest("video", "https://example.test/video.mp4", "video.mp4",
+            sourceSizeBytes = size.takeIf { knownSize }, precacheBytes = precacheBytes),
         cache, fetcher, {}, { false },
     )
+
+    @Test fun finitePrecacheWaitsAtItsLimitAndMovesWithPlaybackAndSeek() = verifyPrecache(true)
+
+    @Test fun finitePrecacheDoesNotRedownloadThePrefixWhenTheServerIgnoresRange() = verifyPrecache(false)
+
+    private fun verifyPrecache(honorsRange: Boolean) {
+        this.honorsRange = honorsRange
+        val cache = PlaybackDiskCache(temporary.newFolder())
+        val limit = 2L * block
+        fun awaitUsage(expected: Long) = runBlocking { withTimeout(6_000) { cache.usedBytes.first { it >= expected } } }
+        fun consume(reader: CachedMediaReader, position: Long, bytes: Int) {
+            var remaining = bytes
+            var headers = true
+            val output = object : OutputStream() {
+                override fun write(value: Int) = error("Expected a bulk response")
+                override fun write(source: ByteArray, offset: Int, count: Int) {
+                    if (headers) {
+                        headers = false
+                        return
+                    }
+                    if (count > remaining) throw IOException("Demuxer stopped reading")
+                    remaining -= count
+                }
+            }
+            assertTrue(reader.serve("GET", mapOf("range" to "bytes=$position-"), output))
+            assertEquals(0, remaining)
+        }
+        reader(cache, precacheBytes = limit).use { reader ->
+            consume(reader, 0, 0)
+            assertEquals("bytes=0-${limit - 1}", requestedRanges.poll(5, TimeUnit.SECONDS))
+            assertEquals(limit, awaitUsage(limit))
+            assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
+
+            consume(reader, 0, block)
+            if (honorsRange)
+                assertEquals("bytes=$limit-${limit + block - 1}", requestedRanges.poll(5, TimeUnit.SECONDS))
+            assertEquals(limit + block, awaitUsage(limit + block))
+            assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
+
+            reader.prepareSeek()
+            val target = 5L * block
+            consume(reader, target, 0)
+            assertEquals("bytes=$target-${target + limit - 1}", requestedRanges.poll(5, TimeUnit.SECONDS))
+            val expected = if (honorsRange) 5L * block else target + limit
+            assertEquals(expected, awaitUsage(expected))
+            assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
+        }
+    }
 
     @Test fun repeatedSeeksBeforeHeadersDoNotFallBackOrDisableNewWhiteBars() {
         val cache = PlaybackDiskCache(temporary.newFolder())
@@ -77,7 +140,7 @@ class CachedMediaReaderSeekTest {
                 assertTrue(reader.serve("GET", mapOf("range" to "bytes=$position-${position + 3}"), ByteArrayOutputStream()))
                 ranges.add(CachedTimeRange(attempt * 20_000L + 10_000, attempt * 20_000L + 12_000))
                 assertEquals("New cached ranges must keep appearing after every seek", ranges,
-                    reader.cachedTimeline(ranges, 160_000))
+                    reader.timelineState(ranges, 160_000)?.ranges.orEmpty())
             }
         } } finally { worker.shutdownNow() }
     }
@@ -101,7 +164,7 @@ class CachedMediaReaderSeekTest {
             assertTrue(replacement.get(5, TimeUnit.SECONDS))
             assertTrue(reader.timelineSnapshot().eligible)
             val ranges = listOf(CachedTimeRange(140_000, 160_000))
-            assertEquals(ranges, reader.cachedTimeline(ranges, 160_000))
+            assertEquals(ranges, reader.timelineState(ranges, 160_000)?.ranges.orEmpty())
         } } finally { gate.release.countDown(); worker.shutdownNow() }
     }
 
@@ -130,8 +193,8 @@ class CachedMediaReaderSeekTest {
             val stale = reader.timelineSnapshot()
             reader.nativeSeek()
             val ranges = listOf(CachedTimeRange(0, 2000))
-            assertTrue(reader.cachedTimeline(ranges, 160_000, stale).isEmpty())
-            assertEquals(ranges, reader.cachedTimeline(ranges, 160_000))
+            assertTrue(reader.timelineState(ranges, 160_000, stale)?.ranges.orEmpty().isEmpty())
+            assertEquals(ranges, reader.timelineState(ranges, 160_000)?.ranges.orEmpty())
         }
     }
 }

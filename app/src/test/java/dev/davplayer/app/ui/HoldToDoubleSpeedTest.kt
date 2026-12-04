@@ -84,6 +84,26 @@ class HoldToDoubleSpeedTest {
         hold.stop()
         assertEquals(2f, engine.state.value.speed)
         assertFalse(hold.active)
+        assertTrue(engine.speedChanges.isEmpty())
+    }
+
+    @Test fun releaseUsesSavedSpeedEvenIfTheNativeSpeedEventHasNotArrived() {
+        val engine = FakeEngine()
+        val hold = HoldToDoubleSpeed(engine)
+        hold.start(selectedSpeed = 1.5f)
+        hold.stop()
+        assertEquals(listOf(2f, 1.5f), engine.speedChanges)
+    }
+
+    @Test fun disposingAnOldHoldCannotChangeTheNewEpisodesSpeed() {
+        val engine = FakeEngine()
+        engine.state.value = engine.state.value.copy(mediaId = "first")
+        val hold = HoldToDoubleSpeed(engine)
+        hold.start()
+        engine.state.value = engine.state.value.copy(mediaId = "second", speed = 1.25f)
+        hold.stop()
+        assertEquals(listOf(2f), engine.speedChanges)
+        assertEquals(1.25f, engine.state.value.speed)
     }
 
     private class FakeEngine(speed: Float = 1f, phase: PlaybackPhase = PlaybackPhase.PLAYING, supportsSpeed: Boolean = true) : PlayerEngine {

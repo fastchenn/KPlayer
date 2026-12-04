@@ -2,7 +2,7 @@
 
 ## 日常维护：GitHub
 
-源码维护、测试、签名和发布均可在 GitHub 完成，本机源码无需日常同步，也不需要电脑在线。操作步骤见[通过 GitHub 更新和发布](GITHUB_RELEASE.md)。`Signed release` 使用 0.3.1 的固定发布证书。当前源码为 0.4.0 / 18，结果见 [0.4.0 验证记录](verification/v0.4.0.md)。
+源码维护、测试、签名和发布均可在 GitHub 完成，本机源码无需日常同步，也不需要电脑在线。操作步骤见[通过 GitHub 更新和发布](GITHUB_RELEASE.md)。`Signed release` 使用 0.3.1 的固定发布证书。当前源码为 0.4.1 / 19，结果见 [0.4.1 验证记录](verification/v0.4.1.md)。
 
 发布新版本时，先在 `main` 提交版本、源码清单与发布说明，再运行 `Signed release` 并勾选发布。只下载签名正式包时，不勾选发布。维护者需要独立备份密钥库、密码和别名。
 
@@ -33,6 +33,16 @@
 
 连接专用测试设备/模拟器后，可执行 `:playback:mpv:connectedDebugAndroidTest` 和 `:app:connectedDebugAndroidTest`。应用测试会写入测试连接、设置和观看历史，应使用独立测试环境。`Android checks` 只构建设备测试 APK，不运行模拟器。播放器回归所需的三小时低帧率 MP4/MKV 及短 VBR/音频样本由 `tools/generate_cache_fixtures.py` 自动生成到模块 build 目录，仅进入测试资源，不进入生产 APK 或 Git。PR 的 `Browser navigation regression` 工作流会另外在 Android 35 / x86_64 模拟器上运行 `BrowserReturnTest`，验证目录/视频返回时的列表位置、搜索筛选排序、断网返回、主动刷新和新浏览会话；同一模拟器工作流还运行 `CacheTimelineDeviceTest`，验证真实三小时 MP4/MKV 的原生解码、暂停期间完整落盘、全白条、断网两小时位置跳转及缓存重开。这不替代真实 NAS、大码率片源、硬件解码和用户设备回归。
 
+## 播放与缓存
+
+`PlayerEngine` 的时间单位为毫秒。Compose 通过播放器接口控制播放。连接配置由 Android Keystore 和 AES-GCM 加密，应用禁用系统备份。播放认证头保留在内存中，观看记录和缓存索引不保存认证头或签名直链。
+
+视频和字幕通过监听 `127.0.0.1` 的逐文件随机路径转发给 mpv。OkHttp 校验 HTTPS 证书。媒体跨源跳转会移除认证、Cookie 和私有请求头，并禁止 HTTPS 降级。WebDAV 浏览限制在连接根目录内，目录 XML 响应上限为 4 MiB。
+
+缓存保存在应用私有目录 `noBackupFilesDir/playback`。缓存身份由账号、连接、文件路径、大小和修改时间确定，前次未写完的块可以继续。历史记录命中本地索引时可直接恢复视频和字幕。后台下载从当前播放点连续读取，拖动后取消旧位置的下载。遇到忽略 Range 的源站，首次跳转到未缓存的位置仍需读取前面的字节。
+
+MKV/WebM 使用 Cues 和 Cluster 建立可拖动时间范围。普通 MP4/M4V/MOV 使用样本表、关键帧时间和音视频依赖。分片 MP4 等未支持索引的容器使用 mpv 缓冲和实际播放观测。白条和「全片已缓存」由同一磁盘快照验证，部分块、已淘汰的块和仅位于片尾的缓存都不能证明全片完成。
+
 ## 进程重启后的缓存回归
 
 使用相同证书签署应用 APK 和测试 APK，先通过 `adb install -r` 安装。以下为 PowerShell 命令；`adb` 必须指向目标测试设备：
@@ -58,13 +68,13 @@ adb shell am instrument -w -e class "$testClass#b_reopenHistoryWithoutOpenListAf
 5. 使用 Python 3.11+ 生成对应源码附件：
 
 ```powershell
-python tools/package_native_sources.py --output dist/0.4.0/k-player-0.4.0-native-sources.zip
+python tools/package_native_sources.py --output dist/0.4.1/k-player-0.4.1-native-sources.zip
 ```
 
 6. 对 APK 和源码 ZIP 生成 `SHA256SUMS.txt`，核验 ZIP 内每个原始源码归档与清单哈希一致。
 7. 将源码提交到 GitHub，为对应提交创建版本标签和 Release，上传 APK、原生源码 ZIP 与校验文件。应用源码使用该标签自动生成的 Source code ZIP / tar.gz。
 
-历史发布说明保留，不将失败日志、旧 APK、本机 SDK、Gradle 缓存或签名配置上传到代码仓库。当前版的实际测试结果见 [0.4.0 验证记录](verification/v0.4.0.md)。
+历史发布说明保留，不将失败日志、旧 APK、本机 SDK、Gradle 缓存或签名配置上传到代码仓库。当前版的实际测试结果见 [0.4.1 验证记录](verification/v0.4.1.md)。
 
 ## 本机固定 Release 签名
 

@@ -64,8 +64,9 @@ class PlaybackCacheStreamTest {
         cacheIdentity: String? = null,
         modified: String? = null,
         knownSize: Boolean = false,
+        title: String = "video.mkv",
     ) = PlaybackRequest(
-        mediaId, url, "video.mkv", headers = mapOf("Authorization" to auth), cacheEnabled = enabled,
+        mediaId, url, title, headers = mapOf("Authorization" to auth), cacheEnabled = enabled,
         cacheIdentity = cacheIdentity, sourceSizeBytes = if (knownSize || modified != null) content.size.toLong() else null, sourceModifiedAt = modified,
     )
 
@@ -111,12 +112,12 @@ class PlaybackCacheStreamTest {
             read(source, "bytes=0-3")
             read(source, "bytes=$tail-${tail + 3}")
             awaitCache(cache, PlaybackDiskCache.BLOCK_BYTES * 2L)
-            assertEquals(times, source.cachedTimeline(times, 60_000))
+            assertEquals(times, source.timelineState(times, 60_000)?.ranges)
         }
         val count = server.requestCount
         source(PlaybackDiskCache(directory), request).use { source ->
             assertArrayEquals(content.copyOfRange(0, 4), read(source, "bytes=0-3"))
-            assertEquals(times, source.cachedTimeline(emptyList(), 60_000))
+            assertEquals(times, source.timelineState(emptyList(), 60_000)?.ranges)
             assertArrayEquals(content.copyOfRange(tail, tail + 4), read(source, "bytes=$tail-${tail + 3}"))
         }
         assertEquals(count, server.requestCount)
@@ -133,7 +134,13 @@ class PlaybackCacheStreamTest {
             var expected = emptyList<CachedTimeRange>()
             source(cache, request).use { endpoint ->
                 read(endpoint, "bytes=0-3")
-                runBlocking { withTimeout(8_000) { while (endpoint.cachedTimeline(emptyList(), 10_800_000).isEmpty()) kotlinx.coroutines.delay(20) } }
+                runBlocking {
+                    withTimeout(8_000) {
+                        while (endpoint.timelineState(emptyList(), 10_800_000)?.ranges.orEmpty().isEmpty()) {
+                            kotlinx.coroutines.delay(20)
+                        }
+                    }
+                }
                 fun awaitBlock(index: Long) = runBlocking {
                     val key = cache.cachedMedia("long-$extension")!!.key
                     val length = minOf(block.toLong(), content.size - index * block).toInt()
@@ -141,20 +148,21 @@ class PlaybackCacheStreamTest {
                 }
                 read(endpoint, "bytes=$block-${block + 3}")
                 awaitBlock(1)
-                val before = endpoint.cachedTimeline(emptyList(), 10_800_000)
+                val before = endpoint.timelineState(emptyList(), 10_800_000)!!.ranges
                 read(endpoint, "bytes=${block * 2}-${block * 2 + 3}")
                 awaitBlock(2)
-                expected = endpoint.cachedTimeline(emptyList(), 10_800_000)
+                val snapshot = endpoint.timelineState(emptyList(), 10_800_000)!!
+                expected = snapshot.ranges
                 assertTrue("$extension lost later data with old dependencies", expected.any { it.startMs in 6_000_000L..9_000_000L && it.endMs > 9_000_000 })
                 assertTrue("$extension must withdraw the actually evicted middle", expected.size > 1)
                 assertNotEquals(before, expected)
-                assertFalse(endpoint.downloadProgress()!!.reachedEnd)
+                assertFalse(snapshot.progress.reachedEnd)
                 assertTrue(cache.usedBytes.value <= block * 3L)
             }
             val count = server.requestCount
             source(PlaybackDiskCache(directory, maxBytes = block * 3L), request).use { reopened ->
                 read(reopened, "bytes=0-3")
-                assertEquals(expected, reopened.cachedTimeline(emptyList(), 10_800_000))
+                assertEquals(expected, reopened.timelineState(emptyList(), 10_800_000)?.ranges)
                 val position = block * 2 + 16
                 assertArrayEquals(content.copyOfRange(position, position + 4), read(reopened, "bytes=$position-${position + 3}"))
             }
@@ -167,9 +175,13 @@ class PlaybackCacheStreamTest {
         source(cache).use { source ->
             read(source)
             awaitCache(cache)
-            assertEquals(listOf(CachedTimeRange(0, 60_000)), source.cachedTimeline(emptyList(), 60_000))
+            val complete = source.timelineState(emptyList(), 60_000)!!
+            assertEquals(listOf(CachedTimeRange(0, 60_000)), complete.ranges)
+            assertTrue(complete.progress.reachedEnd)
             cache.clear()
-            assertTrue(source.cachedTimeline(listOf(CachedTimeRange(0, 60_000)), 60_000).isEmpty())
+            val cleared = source.timelineState(complete.ranges, 60_000)!!
+            assertTrue(cleared.ranges.isEmpty())
+            assertFalse(cleared.progress.reachedEnd)
         }
     }
 
@@ -601,7 +613,7 @@ class PlaybackCacheStreamTest {
     @Test fun readAheadContinuesToEofAfterThePlayerStopsReading() {
         content = ByteArray(PlaybackDiskCache.BLOCK_BYTES * 6 + 17) { (it % 251).toByte() }
         val cache = PlaybackDiskCache(temporary.newFolder())
-        source(cache, request(knownSize = true)).use { endpoint ->
+        source(cache, request(knownSize = true, title = "video.bin")).use { endpoint ->
             consumer.newCall(Request.Builder().url(endpoint.url).header("Range", "bytes=0-").build()).execute().use {
                 assertEquals(0, it.body!!.byteStream().read())
                 // Equivalent to the demuxer filling its RAM buffer or pausing playback.
@@ -610,8 +622,9 @@ class PlaybackCacheStreamTest {
             assertEquals(content.size.toLong(), downloaded.get())
             assertArrayEquals(content.copyOfRange(content.size - 64, content.size), read(endpoint, "bytes=-64"))
             assertEquals(1, server.requestCount) // one long response across all disk blocks
-            runBlocking { withTimeout(2_000) { while (endpoint.downloadProgress()?.reachedEnd != true) kotlinx.coroutines.delay(10) } }
-            assertEquals(content.size.toLong(), endpoint.downloadProgress()!!.storedBytes)
+            val progress = endpoint.timelineState(emptyList(), durationMs = null)!!.progress
+            assertTrue(progress.reachedEnd)
+            assertEquals(content.size.toLong(), progress.storedBytes)
         }
     }
 
@@ -619,7 +632,7 @@ class PlaybackCacheStreamTest {
         content = ByteArray(PlaybackDiskCache.BLOCK_BYTES * 5 + 37) { (it % 251).toByte() }
         val offset = PlaybackDiskCache.BLOCK_BYTES * 3
         val cache = PlaybackDiskCache(temporary.newFolder())
-        source(cache, request(knownSize = true)).use { endpoint ->
+        source(cache, request(knownSize = true, title = "video.bin")).use { endpoint ->
             consumer.newCall(Request.Builder().url(endpoint.url).header("Range", "bytes=$offset-").build()).execute().use {
                 assertEquals(content[offset].toInt() and 255, it.body!!.byteStream().read())
             }
@@ -627,7 +640,8 @@ class PlaybackCacheStreamTest {
             assertEquals(content.size.toLong() - offset, downloaded.get())
             assertEquals(content.size.toLong() - offset, cache.usedBytes.value)
             assertEquals("bytes=$offset-${content.lastIndex}", server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("Range"))
-            assertFalse("A cached tail must not claim that the whole file is complete", endpoint.downloadProgress()!!.reachedEnd)
+            val progress = endpoint.timelineState(emptyList(), durationMs = null)!!.progress
+            assertFalse("A cached tail must not claim that the whole file is complete", progress.reachedEnd)
         }
     }
 
@@ -732,12 +746,12 @@ class PlaybackCacheStreamTest {
             awaitCache(cache, block.toLong())
             val old = endpoint.timelineSnapshot()!!
             endpoint.prepareSeek()
-            assertTrue(endpoint.cachedTimeline(listOf(CachedTimeRange(0, 2000)), 60000, old).isEmpty())
+            assertTrue(endpoint.timelineState(listOf(CachedTimeRange(0, 2000)), 60_000, old)!!.ranges.isEmpty())
             val tail = block * 2
             read(endpoint, "bytes=$tail-${tail + 3}")
             awaitCache(cache, block * 2L)
             val range = listOf(CachedTimeRange(40000, 42000))
-            assertEquals(range, endpoint.cachedTimeline(range, 60000, endpoint.timelineSnapshot()))
+            assertEquals(range, endpoint.timelineState(range, 60_000, endpoint.timelineSnapshot())?.ranges)
         }
     }
 
@@ -770,7 +784,7 @@ class PlaybackCacheStreamTest {
             val tail = block * 2
             read(endpoint, "bytes=$tail-${tail + 3}")
             val ranges = listOf(CachedTimeRange(40_000, 42_000))
-            assertEquals(ranges, endpoint.cachedTimeline(ranges, 60_000))
+            assertEquals(ranges, endpoint.timelineState(ranges, 60_000)?.ranges)
         } } finally { worker.shutdownNow(); noRetry.connectionPool.evictAll() }
     }
 }

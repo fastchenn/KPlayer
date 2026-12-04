@@ -19,6 +19,8 @@ internal class MatroskaCacheIndex(
     private var discovered = emptyList<CachedByteRange>()
     override val ready: Boolean get() = index != null
     private var unsupported = false
+    private var videoKeys = LongArray(0)
+    override fun videoKeyframesMs() = videoKeys
 
     override fun proofs(available: List<CachedByteRange>, durationMs: Long?, originMs: Long): List<CachedTimeProof> {
         if (unsupported) return emptyList()
@@ -63,6 +65,14 @@ internal class MatroskaCacheIndex(
 
     override fun metadataRanges(): List<CachedByteRange> = index?.metadata ?: discovered
 
+    override fun playbackOffset(positionMs: Long, originMs: Long): Long? {
+        val current = index ?: return null
+        val at = lastPositionAtOrBefore(current.cues.size, positionMs.toDouble() + originMs) {
+            current.cues[it].ticks.toDouble() * current.scale / 1_000_000
+        }
+        return current.cues.getOrNull(at)?.position
+    }
+
     private fun load(): Index {
         val dependencies = mutableListOf<CachedByteRange>()
         fun read(position: Long, count: Int): ByteArray {
@@ -95,6 +105,7 @@ internal class MatroskaCacheIndex(
         var scale = 1_000_000L
         var durationTicks: Double? = null
         var haveInfo = false
+        var multipleVideoTracks = false
         var videoTrack: Long? = null
         var audioTrack: Long? = null
         var cuesBody: ByteArray? = null
@@ -115,7 +126,9 @@ internal class MatroskaCacheIndex(
                         val parts = children(bytes)
                         val number = parts.firstOrNull { it.first.id == 0xD7L }?.second?.let(::unsigned) ?: continue
                         val type = parts.firstOrNull { it.first.id == 0x83L }?.second?.let(::unsigned)
-                        if (type == 1L && videoTrack == null) videoTrack = number
+                        if (type == 1L) {
+                            if (videoTrack == null) videoTrack = number else if (videoTrack != number) multipleVideoTracks = true
+                        }
                         if (type == 2L && audioTrack == null) audioTrack = number
                     }
                 }
@@ -166,6 +179,8 @@ internal class MatroskaCacheIndex(
             val ms = it * scale / 1_000_000
             if (!ms.isFinite() || ms <= 0 || ms >= Long.MAX_VALUE) null else kotlin.math.floor(ms).toLong()
         }
+        if (videoTrack != null && !multipleVideoTracks) videoKeys = cues.map { kotlin.math.round(it.ticks.toDouble() * scale / 1_000_000).toLong() }
+            .distinct().sorted().toLongArray()
         return Index(ordered, scale, duration, mergeByteRanges(dependencies))
     }
 

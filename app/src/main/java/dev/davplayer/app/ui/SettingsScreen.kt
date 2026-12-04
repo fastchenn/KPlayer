@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import dev.davplayer.app.AppState
 import dev.davplayer.app.R
 import dev.davplayer.app.PlaybackCacheSizesGb
+import dev.davplayer.app.PlaybackPrecacheSizesGb
 import dev.davplayer.app.data.LibraryText
 import java.util.Locale
 
@@ -33,9 +34,9 @@ fun SettingsScreen(
     onCacheEnabled: (Boolean) -> Unit, onCacheSizeGb: (Int) -> Unit, onClearCache: () -> Unit,
     onLibraryTextSave: suspend (LibraryText) -> Unit,
     bottomPadding: Dp = 0.dp,
+    onPrecacheSizeGb: (Int) -> Unit = {},
 ) {
     var showLicenses by remember { mutableStateOf(false) }
-    var cacheSizeMenu by remember { mutableStateOf(false) }
     var confirmClearCache by remember { mutableStateOf(false) }
     var editLibraryText by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -81,29 +82,15 @@ fun SettingsScreen(
         Text("硬件解码偏好将在下次打开视频时生效。", color = MutedColor, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
         SectionLabel("播放缓存")
         Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = PanelColor)) {
-            PreferenceRow("启用播放缓存", "从播放位置持续缓存到片尾，退出后保留", state.playbackCacheEnabled, onCacheEnabled,
+            val cacheSettingsReady = state.playbackCacheReady && !state.playbackCacheBusy
+            PreferenceRow("启用播放缓存", "从播放位置向后预缓存，退出后保留", state.playbackCacheEnabled, onCacheEnabled,
                 enabled = state.playbackCacheReady && !state.playbackCacheBusy)
             HorizontalDivider(color = LineColor, modifier = Modifier.padding(horizontal = 20.dp))
-            Box {
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = state.playbackCacheReady && !state.playbackCacheBusy) { cacheSizeMenu = true }
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("缓存总大小", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("${state.playbackCacheSizeGb}.00 GB", fontSize = 14.sp, color = MutedColor)
-                    Spacer(Modifier.width(8.dp))
-                    Icon(Icons.Outlined.UnfoldMore, "选择缓存容量", tint = MutedColor, modifier = Modifier.size(20.dp))
-                }
-                DropdownMenu(expanded = cacheSizeMenu, onDismissRequest = { cacheSizeMenu = false }) {
-                    PlaybackCacheSizesGb.forEach { sizeGb ->
-                        DropdownMenuItem(
-                            text = { Text("$sizeGb GB${if (sizeGb == state.playbackCacheSizeGb) " ✓" else ""}") },
-                            onClick = { cacheSizeMenu = false; onCacheSizeGb(sizeGb) },
-                        )
-                    }
-                }
-            }
+            CacheSizePreference("缓存总大小", "选择缓存容量", PlaybackCacheSizesGb,
+                state.playbackCacheSizeGb, cacheSettingsReady, onCacheSizeGb)
+            HorizontalDivider(color = LineColor, modifier = Modifier.padding(horizontal = 20.dp))
+            CacheSizePreference("预缓存大小", "选择预缓存大小", PlaybackPrecacheSizesGb,
+                state.playbackPrecacheSizeGb, cacheSettingsReady, onPrecacheSizeGb)
             HorizontalDivider(color = LineColor, modifier = Modifier.padding(horizontal = 20.dp))
             Row(
                 Modifier.fillMaxWidth().clickable(enabled = state.playbackCacheReady && !state.playbackCacheBusy) { confirmClearCache = true }
@@ -116,7 +103,7 @@ fun SettingsScreen(
                 Icon(Icons.Outlined.ChevronRight, null, tint = MutedColor, modifier = Modifier.size(20.dp))
             }
         }
-        Text("达到容量上限会自动淘汰最久未使用的缓存；关闭后保留已有缓存，可手动清除。", color = MutedColor, fontSize = 11.sp,
+        Text("预缓存从当前播放位置向后计算，无上限时缓存到片尾，均受缓存总容量限制。空间不足时淘汰最久未使用的缓存。关闭后保留已有缓存。", color = MutedColor, fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
         state.playbackCacheError?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(bottom = 12.dp))
@@ -158,6 +145,34 @@ fun SettingsScreen(
             TextButton(onClick = { showLicenses = true }, modifier = Modifier.padding(horizontal = 10.dp)) { Text("开源组件与许可") }
         }
         Spacer(Modifier.height(24.dp + bottomPadding))
+    }
+}
+
+@Composable
+private fun CacheSizePreference(
+    title: String, description: String, options: List<Int>, selected: Int, enabled: Boolean, onSelect: (Int) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    fun label(value: Int) = if (value == 0) "无上限" else "$value GB"
+    Box {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = enabled) { expanded = true }
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(label(selected), fontSize = 14.sp, color = MutedColor)
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Outlined.UnfoldMore, description, tint = MutedColor, modifier = Modifier.size(20.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { value ->
+                DropdownMenuItem(
+                    text = { Text(label(value) + if (value == selected) " ✓" else "") },
+                    onClick = { expanded = false; onSelect(value) },
+                )
+            }
+        }
     }
 }
 

@@ -74,13 +74,17 @@ class CachedTimelineTest {
     }
 
     @Test fun byteInspectionReportsPrefixesAndNeverTouchesEvictionOrder() {
-        val cache = PlaybackDiskCache(temporary.newFolder(), maxBytes = 8)
+        val cache = PlaybackDiskCache(temporary.newFolder(), maxBytes = 12)
+        val otherKey = PlaybackDiskCache.key("other-video")
         cache.put(key, 0, ByteArray(4), cache.generation())
         cache.put(key, 1, ByteArray(4), cache.generation())
+        cache.put(otherKey, 0, ByteArray(4), cache.generation())
+        assertNotNull(cache.read(key, 0, 4))
         assertEquals(listOf(CachedByteRange(0, 4), CachedByteRange(2_097_152, 2_097_156)), cache.byteRanges(key))
+        assertEquals(listOf(CachedByteRange(0, 4)), cache.byteRanges(otherKey))
         cache.put(key, 2, ByteArray(4), cache.generation())
-        assertNull(cache.read(key, 0, 4))
-        assertNotNull(cache.read(key, 1, 4))
+        assertNull(cache.read(key, 1, 4))
+        assertNotNull(cache.read(key, 0, 4))
     }
 
     @Test fun thousandsOfIndexedIntervalsAreNotDroppedByTheObservationLimit() {
@@ -118,4 +122,12 @@ class CachedTimelineTest {
         File(directory, "$key.0.blk").writeBytes(ByteArray(8))
         assertEquals(initial, reopened.timeline(key, emptyList(), emptyList(), reopened.generation()))
     }
+
+    private fun PlaybackDiskCache.timeline(
+        key: String,
+        observed: List<CachedTimeRange>,
+        dependencies: List<CachedByteRange>,
+        generation: Long,
+        indexed: List<CachedTimeProof> = emptyList(),
+    ): List<CachedTimeRange> = timelineState(key, observed, dependencies, generation, indexed, durationMs = null).ranges
 }

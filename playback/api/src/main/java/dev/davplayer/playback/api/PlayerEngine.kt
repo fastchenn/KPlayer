@@ -79,6 +79,8 @@ class PlaybackRequest(
     val cacheIdentity: String? = null,
     val sourceSizeBytes: Long? = null,
     val sourceModifiedAt: String? = null,
+    /** Maximum persistent read-ahead from the playhead, or null to continue to EOF. */
+    val precacheBytes: Long? = null,
 ) {
     override fun toString() = "PlaybackRequest(mediaId=$mediaId, credentials=redacted)"
 }
@@ -102,6 +104,7 @@ interface PlayerEngine {
     /** Close the current media while leaving the engine reusable. */
     fun stop()
     fun seekTo(positionMs: Long)
+    fun seekBy(deltaMs: Long) = seekTo((state.value.positionMs + deltaMs).coerceAtLeast(0))
     fun setSpeed(speed: Float)
     fun selectTrack(type: TrackType, trackId: String?)
     /** Terminal cleanup, called when the engine is discarded. */

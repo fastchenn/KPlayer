@@ -24,6 +24,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 enum class HomeTab { LIBRARY, RECENT, SETTINGS }
 val PlaybackCacheSizesGb = listOf(2, 5, 10, 20, 50)
+val PlaybackPrecacheSizesGb = listOf(1, 2, 5, 0)
+val PlaybackSpeeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 data class BrowserState(
     val server: ServerConnection,
     val url: String,
@@ -46,8 +48,10 @@ data class AppState(
     val video: VideoTarget? = null,
     val preferHardware: Boolean = true,
     val rememberPosition: Boolean = true,
+    val playbackSpeed: Float = 1f,
     val playbackCacheEnabled: Boolean = true,
     val playbackCacheSizeGb: Int = 5,
+    val playbackPrecacheSizeGb: Int = 0,
     val playbackCacheUsedBytes: Long = 0,
     val playbackCacheReady: Boolean = false,
     val playbackCacheBusy: Boolean = false,
@@ -68,8 +72,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val mutableState = MutableStateFlow(AppState(
         preferHardware = preferences.getBoolean("prefer_hardware", true),
         rememberPosition = preferences.getBoolean("remember_position", true),
+        playbackSpeed = preferences.getFloat("playback_speed", 1f).takeIf { it in PlaybackSpeeds } ?: 1f,
         playbackCacheEnabled = preferences.getBoolean("playback_cache_enabled", true),
         playbackCacheSizeGb = preferences.getInt("playback_cache_size_gb", 5).takeIf { it in PlaybackCacheSizesGb } ?: 5,
+        playbackPrecacheSizeGb = preferences.getInt("playback_precache_size_gb", 0).takeIf { it in PlaybackPrecacheSizesGb } ?: 0,
         libraryText = runCatching {
             LibraryText(
                 preferences.getString("library_first_line", null) ?: LibraryText().firstLine,
@@ -231,6 +237,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             mediaId = mediaId,
             url = entry.url, title = entry.name, headers = headers, preferHardware = state.value.preferHardware,
             startPositionMs = startMs,
+            speed = state.value.playbackSpeed,
             externalSubtitles = matchingSubtitles(entry, siblings).map {
                 ExternalSubtitle(url = it.url, title = it.name, headers = headers, sizeBytes = it.sizeBytes, modifiedAt = it.modifiedAt)
             },
@@ -238,6 +245,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             cacheIdentity = seed?.id,
             sourceSizeBytes = entry.sizeBytes,
             sourceModifiedAt = entry.modifiedAt,
+            precacheBytes = state.value.playbackPrecacheSizeGb.takeIf { it > 0 }?.let { it * 1024L * 1024 * 1024 },
         ))
     }
 
@@ -273,6 +281,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setRememberPosition(enabled: Boolean) {
         preferences.edit { putBoolean("remember_position", enabled) }
         mutableState.update { it.copy(rememberPosition = enabled) }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        if (speed !in PlaybackSpeeds) return
+        preferences.edit { putFloat("playback_speed", speed) }
+        mutableState.update { it.copy(playbackSpeed = speed) }
+        engine.setSpeed(speed)
     }
 
     @SuppressLint("UseKtx")
@@ -371,6 +386,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         preferences.edit { putInt("playback_cache_size_gb", sizeGb) }
         mutableState.update { it.copy(playbackCacheSizeGb = sizeGb) }
         applyCacheSettings()
+    }
+
+    fun setPlaybackPrecacheSizeGb(sizeGb: Int) {
+        if (sizeGb !in PlaybackPrecacheSizesGb) return
+        preferences.edit { putInt("playback_precache_size_gb", sizeGb) }
+        mutableState.update { it.copy(playbackPrecacheSizeGb = sizeGb) }
     }
 
     private fun applyCacheSettings(refreshUsage: Boolean = false) {
