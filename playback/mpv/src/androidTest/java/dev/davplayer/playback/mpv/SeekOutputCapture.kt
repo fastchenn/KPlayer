@@ -12,7 +12,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 
 /** Capture the emulator's playback mix, including the device output queue after a seek. */
-internal class SeekOutputCapture(private val instrumentation: Instrumentation) : Closeable {
+internal class SeekOutputCapture(instrumentation: Instrumentation) : Closeable {
     private val rate = 48_000
     private val samples = ShortArray(rate * 60)
     private var written = 0
@@ -30,9 +30,10 @@ internal class SeekOutputCapture(private val instrumentation: Instrumentation) :
                     .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build())
                 .setBufferSizeInBytes(rate * 2 * Short.SIZE_BYTES / 4).build()
             record.startRecording()
-        } catch (error: Exception) {
+        } finally {
+            // Only recorder creation needs capture privileges. The foreground
+            // Activity must request playback focus under its own app identity.
             automation.dropShellPermissionIdentity()
-            throw error
         }
         worker = thread(isDaemon = true, name = "test-playback-mix") {
             val stereo = ShortArray(960)
@@ -95,7 +96,6 @@ internal class SeekOutputCapture(private val instrumentation: Instrumentation) :
             worker.join(2000)
         } finally {
             record.release()
-            instrumentation.uiAutomation.dropShellPermissionIdentity()
         }
     }
 }

@@ -127,6 +127,11 @@ class CacheTimelineDeviceTest {
         }
         try {
             await("Surface unavailable") { activity.video.holder.surface.isValid }
+            await("Test playback Activity did not get window focus") {
+                var focused = false
+                onMain { focused = activity.hasWindowFocus() }
+                focused
+            }
             SeekOutputCapture(instrumentation).use { capture ->
                 MediaServer(bytes).use { origin ->
                     val cache = PlaybackDiskCache(directory)
@@ -152,6 +157,7 @@ class CacheTimelineDeviceTest {
                     onMain {
                         activity.bind(player)
                         player.open(request)
+                        check(player.state.value.phase == PlaybackPhase.PREPARING) { "Cannot open test player: ${player.state.value}" }
                         MPVLib.setPropertyString("demuxer-max-bytes", "262144")
                         MPVLib.setPropertyString("demuxer-max-back-bytes", "131072")
                     }
