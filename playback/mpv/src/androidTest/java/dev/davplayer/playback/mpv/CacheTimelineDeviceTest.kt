@@ -239,17 +239,26 @@ class CacheTimelineDeviceTest {
                         }
                     }
                     await("Local playback did not start") { visibleColour() == Color.YELLOW && capture.hasTone(220) }
+                    val localStart = capture.frames()
+                    val localPeak = capture.recentPeak()
                     for ((target, colour) in listOf(19_450L to Color.GREEN, 9_450L to Color.RED, 29_450L to Color.BLUE,
                         19_450L to Color.GREEN, 9_450L to Color.RED, 29_450L to Color.BLUE,
                         22_250L to Color.GREEN, 12_250L to Color.RED, 32_250L to Color.BLUE))
                         measure(target, colour, preciseReference = true)
+                    val localTransition = capture.transitionsSince(localStart, localPeak)
                     val timings = "cached seek ms ($decoder): video=$optimized local-file-exact=$times audio=$audioLatencies local-file-audio=$localAudio " +
-                        "longest quiet interval=${audio.first} ms peak sample step=${audio.second} x reference peak"
+                        "longest quiet interval=${audio.first} ms (local ${localTransition.first} ms) " +
+                        "peak sample step=${audio.second} x reference peak (local ${localTransition.second})"
                     android.util.Log.i("KPlayerSeekTest", timings)
                     instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", timings + "\n") })
                     assertTrue(timings, optimized.takeLast(3).sorted()[1] <= times.takeLast(3).sorted()[1] + 100)
                     assertTrue(timings, optimized.max() < 500 && audioLatencies.max() < 750)
-                    assertTrue(timings, audio.first < 130 && audio.second < 0.9)
+                    // A long-GOP MediaCodec seek also takes time on the actual local file.
+                    // Bound its excess silence against that same decoder and source; keep
+                    // the absolute deadline for software decoding as a separate guard.
+                    assertTrue(timings, audio.first <= localTransition.first + 30 && audio.first < 300)
+                    if (decoder == null || decoder == "no") assertTrue(timings, audio.first < 130)
+                    assertTrue(timings, audio.second < 0.9)
                     assertEquals(requests, origin.requests.get())
                 }
             }

@@ -20,7 +20,7 @@ internal class NativeMpvClient(
     private var continuousAudioSupported = false
     private val stopSilentOutput = Runnable { setContinuousAudio(false) }
     private var seekCacheDisabled = false
-    private var shortCacheWait = false
+    private var diskSeekTiming = false
     private var focusVolume = 100.0
     private var seekGain = 1.0
     private var lastSpeed = 1f
@@ -126,18 +126,21 @@ internal class NativeMpvClient(
         if (reuseBuffer && seekCacheDisabled) restorePacketCache()
         // A loopback disk hit can underrun briefly while the demuxer refills.
         // Resume after a few packets, then restore normal remote rebuffering.
-        if (diskHit != shortCacheWait) {
-            MPVLib.setPropertyDouble("cache-pause-wait", if (diskHit) 0.08 else 1.0)
-            shortCacheWait = diskHit
-        }
+        setDiskSeekTiming(diskHit)
         MPVLib.command(arrayOf("seek", (positionMs / 1000.0).toString(), "absolute+exact"))
     }
     fun playbackRestarted() {
         restorePacketCache()
-        if (shortCacheWait) {
-            MPVLib.setPropertyDouble("cache-pause-wait", 1.0)
-            shortCacheWait = false
-        }
+        setDiskSeekTiming(false)
+    }
+    private fun setDiskSeekTiming(diskHit: Boolean) {
+        if (diskHit == diskSeekTiming) return
+        diskSeekTiming = diskHit
+        MPVLib.setPropertyDouble("cache-pause-wait", if (diskHit) 0.08 else 1.0)
+        // Schedule the first decoded frame immediately. In particular MediaCodec
+        // needn't decode an extra lookahead frame or wait for Surface presentation
+        // before starting the target audio. Normal frame timing resumes on restart.
+        MPVLib.setPropertyBoolean("video-latency-hacks", diskHit)
     }
     private fun restorePacketCache() {
         if (seekCacheDisabled) {
@@ -148,7 +151,7 @@ internal class NativeMpvClient(
     fun timelineSample(playing: Boolean, speed: Float): PlaybackTimelineSample {
         val seeking = MPVLib.getPropertyBoolean("seeking") == true
         // Paused/no-op seeks must not leave cache range reporting disabled indefinitely.
-        if ((seekCacheDisabled || shortCacheWait) && !seeking) playbackRestarted()
+        if ((seekCacheDisabled || diskSeekTiming) && !seeking) playbackRestarted()
         val position = if (seeking) null else MPVLib.getPropertyDouble("time-pos")?.let(MpvPlaybackState::secondsToMillis)
         val origin = MPVLib.getPropertyDouble("demuxer-start-time")?.takeIf { it.isFinite() }?.let { (it * 1000).toLong() } ?: 0
         return PlaybackTimelineSample(position, playing && !seeking, speed, origin)
