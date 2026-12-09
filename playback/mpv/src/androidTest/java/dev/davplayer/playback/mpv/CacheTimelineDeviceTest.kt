@@ -86,6 +86,11 @@ class CacheTimelineDeviceTest {
                     } }
                     inBuffer
                 }
+                await("A paused player kept the continuous output enabled") {
+                    var enabled = true
+                    onMain { enabled = MPVLib.getPropertyBoolean("audio-stream-silence") != false }
+                    !enabled
+                }
                 val before = byteSeeks()
                 assertTrue(before >= 0)
                 onMain { player.seekTo(8_000) }
@@ -173,6 +178,7 @@ class CacheTimelineDeviceTest {
                     val referencePeak = capture.recentPeak()
                     val sampleStart = capture.frames()
                     val audioLatencies = mutableListOf<Long>()
+                    val localAudio = mutableListOf<Long>()
                     val times = mutableListOf<Long>()
                     fun measure(target: Long, colour: Int, burst: Boolean = false, preciseReference: Boolean = false) {
                         val started = SystemClock.elapsedRealtime()
@@ -188,11 +194,9 @@ class CacheTimelineDeviceTest {
                         }
                         await("New picture missing after seek to $target") { visibleColour() == colour }
                         times.add(SystemClock.elapsedRealtime() - started)
-                        if (!preciseReference) {
-                            val hz = when (colour) { Color.GREEN -> 660; Color.RED -> 440; else -> 880 }
-                            await("Missing $hz Hz target audio after seek to $target") { capture.hasTone(hz) }
-                            audioLatencies.add(SystemClock.elapsedRealtime() - started)
-                        }
+                        val hz = when (colour) { Color.GREEN -> 660; Color.RED -> 440; else -> 880 }
+                        await("Missing $hz Hz target audio after seek to $target") { capture.hasTone(hz) }
+                        (if (preciseReference) localAudio else audioLatencies).add(SystemClock.elapsedRealtime() - started)
                         if (!preciseReference) await("Position did not settle near $target") { abs(player.state.value.positionMs - target) <= 1_500 }
                     }
                     measure(19_450, Color.GREEN)
@@ -226,13 +230,13 @@ class CacheTimelineDeviceTest {
                         19_450L to Color.GREEN, 9_450L to Color.RED, 29_450L to Color.BLUE,
                         22_250L to Color.GREEN, 12_250L to Color.RED, 32_250L to Color.BLUE))
                         measure(target, colour, preciseReference = true)
-                    val timings = "cached seek ms: video=$optimized local-file-exact=$times audio=$audioLatencies " +
+                    val timings = "cached seek ms: video=$optimized local-file-exact=$times audio=$audioLatencies local-file-audio=$localAudio " +
                         "longest quiet interval=${audio.first} ms peak sample step=${audio.second} x reference peak"
                     android.util.Log.i("KPlayerSeekTest", timings)
                     instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", timings + "\n") })
                     assertTrue(timings, optimized.takeLast(3).sorted()[1] <= times.takeLast(3).sorted()[1] + 100)
                     assertTrue(timings, optimized.max() < 500 && audioLatencies.max() < 750)
-                    assertTrue(timings, audio.first < 250 && audio.second < 1.1)
+                    assertTrue(timings, audio.first < 130 && audio.second < 0.9)
                     assertEquals(requests, origin.requests.get())
                 }
             }

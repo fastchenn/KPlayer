@@ -1,6 +1,8 @@
 package dev.davplayer.playback.mpv
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import dev.davplayer.playback.api.MediaTrack
 import dev.davplayer.playback.api.TrackType
@@ -13,6 +15,10 @@ internal class NativeMpvClient(
     private val onEvent: (Int) -> Unit,
 ) : MPVLib.EventObserver {
     private var created = false
+    private val main = Handler(Looper.getMainLooper())
+    private var continuousAudio = false
+    private var continuousAudioSupported = false
+    private val stopSilentOutput = Runnable { setContinuousAudio(false) }
     private var seekCacheDisabled = false
     private var shortCacheWait = false
     private var focusVolume = 100.0
@@ -26,13 +32,18 @@ internal class NativeMpvClient(
             MPVLib.create(context.applicationContext)
             created = true
             lastSpeed = speed
+            continuousAudioSupported = cacheEnabled
+            continuousAudio = cacheEnabled && !paused
             val options = mapOf(
                 "msg-level" to "all=no", "config" to "no", "load-scripts" to "no",
                 "ytdl" to "no", "access-references" to "no", "autoload-files" to "no",
                 "profile" to "fast", "vo" to "gpu", "gpu-context" to "android", "opengl-es" to "yes",
                 // AAudio pulls small PCM buffers on the device clock. AudioTrack's
                 // much larger blocking writes can overlap a seek's pause/flush.
-                "ao" to "aaudio,audiotrack,opensles", "aaudio-performance-mode" to "low-latency", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
+                "ao" to "aaudio,audiotrack,opensles", "aaudio-performance-mode" to "low-latency",
+                // Keep the AAudio callback on its existing clock across decoder seeks.
+                // Its callback zero-fills missing PCM instead of stopping and flushing the device.
+                "audio-stream-silence" to if (continuousAudio) "yes" else "no", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
                 "idle" to "yes", "force-window" to "no", "keep-open" to "yes",
                 "pause" to if (paused) "yes" else "no", "speed" to speed.toString(),
                 // Keep pitch correction connected at 1× as well as during a temporary boost.
@@ -75,6 +86,32 @@ internal class NativeMpvClient(
         MPVLib.command(arrayOf("loadfile", url, "replace"))
     }
     fun pause(paused: Boolean) { MPVLib.setPropertyBoolean("pause", paused) }
+    fun pauseChanged(paused: Boolean) {
+        main.removeCallbacks(stopSilentOutput)
+        if (paused && continuousAudio) {
+            // Do not leave a silent hardware stream running while paused or in the background.
+            main.postDelayed(stopSilentOutput, 400)
+        } else if (!paused && continuousAudioSupported && !continuousAudio) {
+            setContinuousAudio(true)
+        }
+    }
+    fun audioReconfigured() {
+        // AudioTrack uses blocking writes rather than zero-filled device callbacks.
+        // Keep its normal pause/flush behaviour if Android falls back to that driver.
+        if (continuousAudioSupported && MPVLib.getPropertyString("current-ao") in setOf("audiotrack", "opensles")) {
+            continuousAudioSupported = false
+            main.removeCallbacks(stopSilentOutput)
+            setContinuousAudio(false)
+        }
+    }
+    private fun setContinuousAudio(enabled: Boolean) {
+        if (!created || continuousAudio == enabled) return
+        continuousAudio = enabled
+        MPVLib.setPropertyBoolean("audio-stream-silence", enabled)
+        // The option is sampled when an output is opened. Reopen on an actual
+        // pause/resume mode change only. Seeking never reopens the device.
+        MPVLib.command(arrayOf("ao-reload"))
+    }
     fun canSeekInBuffer(targetMs: Long): Boolean =
         !seekCacheDisabled && parseSeekableRanges(seekableRangesJson()).any {
             targetMs in it.startMs until it.endMs
@@ -126,9 +163,9 @@ internal class NativeMpvClient(
         MPVLib.setPropertyDouble("volume", focusVolume * seekGain)
     }
     fun beginSeekFade(): Long {
-        if (seekGain <= 0.55) return 0
-        seekGain(0.55)
-        return 8
+        if (seekGain <= 0.5) return 0
+        seekGain(minOf(seekGain, 0.8))
+        return 12
     }
     fun seekGain(gain: Double) {
         seekGain = gain
@@ -163,6 +200,7 @@ internal class NativeMpvClient(
     }
 
     fun close() {
+        main.removeCallbacksAndMessages(null)
         MPVLib.removeObserver(this)
         if (created) { MPVLib.destroy(); created = false }
         if (owner === this) owner = null

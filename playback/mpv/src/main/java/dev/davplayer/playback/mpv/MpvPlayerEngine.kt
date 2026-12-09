@@ -58,6 +58,10 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
         main.postDelayed(raiseSeekGain, 8)
     }
     private val dispatchSeek = Runnable { lastSeekTargetMs?.let(::applySeek) }
+    private val lowerSeekGain = Runnable {
+        client?.seekGain(0.5)
+        main.postDelayed(dispatchSeek, 12)
+    }
     private var released = false
     private var networkError: String? = null
     private var speedMeter = NetworkSpeedMeter()
@@ -115,6 +119,7 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
                 onProperty = { name, value ->
                     main.post {
                         if (!released && generation == session && client != null) {
+                            if (name == "pause" && value is Boolean) client?.pauseChanged(value)
                             if (name == "track-list") refreshTracks() else reducer.property(name, value)
                             publish()
                         }
@@ -131,6 +136,7 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
                                     loadExternalSubtitles(current)
                                     refreshTracks()
                                 }
+                                MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG -> client?.audioReconfigured()
                                 MPVLib.MpvEvent.MPV_EVENT_SEEK -> source?.nativeSeek()
                                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                                     client?.playbackRestarted()
@@ -221,7 +227,8 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
         if (audible) {
             // Soften the old PCM edge before the device flush. Fold a burst of
             // inputs into the latest position while the old sound ramps down.
-            main.postDelayed(dispatchSeek, client?.beginSeekFade() ?: 0)
+            val fadeMs = client?.beginSeekFade() ?: 0
+            if (fadeMs > 0) main.postDelayed(lowerSeekGain, fadeMs) else main.post(dispatchSeek)
         } else {
             client?.seekGain(1.0)
             main.post(dispatchSeek)
@@ -255,6 +262,7 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
 
     private fun clearSeekGainCallbacks() {
         waitingForSeekAudio = false
+        main.removeCallbacks(lowerSeekGain)
         main.removeCallbacks(restoreSeekAudio)
         main.removeCallbacks(raiseSeekGain)
         main.removeCallbacks(finishSeekGain)
