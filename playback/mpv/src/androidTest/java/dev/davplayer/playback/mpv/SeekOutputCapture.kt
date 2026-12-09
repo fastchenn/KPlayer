@@ -7,7 +7,9 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.io.Closeable
 import kotlin.concurrent.thread
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 
 /** Capture the emulator's playback mix, including the device output queue after a seek. */
 internal class SeekOutputCapture(private val instrumentation: Instrumentation) : Closeable {
@@ -54,11 +56,22 @@ internal class SeekOutputCapture(private val instrumentation: Instrumentation) :
     @Synchronized fun hasTone(hz: Int): Boolean {
         val count = rate / 20
         if (written < count || recentPeak() < 20) return false
-        var crossings = 0
-        for (i in written - count + 1 until written) {
-            if (samples[(i - 1) % samples.size] <= 0 && samples[i % samples.size] > 0) crossings++
+        // Each marker has an integer number of periods in this 50 ms window.
+        // Require its spectral energy, so silence/noise or a transition between
+        // two other tones cannot pass merely by crossing zero the right number of times.
+        val coefficient = 2 * cos(2 * PI * hz / rate)
+        var previous = 0.0
+        var older = 0.0
+        var energy = 0.0
+        for (i in written - count until written) {
+            val sample = samples[i % samples.size].toDouble()
+            val next = sample + coefficient * previous - older
+            older = previous
+            previous = next
+            energy += sample * sample
         }
-        return abs(crossings * 20 - hz) <= 24
+        val tone = previous * previous + older * older - coefficient * previous * older
+        return energy > 0 && 2 * tone / (count * energy) > 0.8
     }
 
     @Synchronized fun transitionsSince(first: Int, referencePeak: Int): Pair<Int, Double> {

@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -257,38 +258,58 @@ class PlaybackDiskCache(
     }
 
     /** Append only contiguous bytes. No sparse holes may ever be returned as cached data. */
-    internal fun append(key: String, block: Long, position: Int, data: ByteArray, offset: Int, count: Int, generation: Long): Boolean = synchronized(lock) {
-        if (!enabled || epoch != generation || count <= 0) return false
-        initialize()
+    internal fun append(key: String, block: Long, position: Int, data: ByteArray, offset: Int, count: Int,
+        generation: Long, syncCompletedBlock: (FileDescriptor) -> Unit = FileDescriptor::sync): Boolean {
         val name = blockName(key, block)
         val file = File(directory, name)
+        var output: FileOutputStream? = null
+        var completed: Entry? = null
         try {
-            if (!directory.exists() && !directory.mkdirs()) throw IOException("Cannot create cache directory")
-            val old = entries[name]?.size ?: 0
-            val length = file.takeIf { it.isFile }?.length() ?: 0
-            if (position > length || position.toLong() + count > BLOCK_BYTES) return false
-            val overlap = (length - position).coerceIn(0, count.toLong()).toInt()
-            val additional = count - overlap
-            if (length + additional > maxBytes) { issue.value = "缓存容量不足，部分数据未保存"; return false }
-            // Protect this growing block while evicting older blocks.
-            val protected = entries.remove(name)
-            usage.value = (usage.value - old).coerceAtLeast(0)
-            trimTo((maxBytes - length - additional).coerceAtLeast(0))
-            if (protected != null) entries[name] = protected
-            usage.value += old
-            if (usage.value - old + length + additional > maxBytes || directory.usableSpace < additional + 32L * 1024 * 1024)
-                throw IOException("Insufficient cache space")
-            if (additional > 0) FileOutputStream(file, true).use { stream ->
-                stream.write(data, offset + overlap, additional)
-                if (file.length() == BLOCK_BYTES.toLong()) stream.fd.sync()
+            synchronized(lock) {
+                if (!enabled || epoch != generation || count <= 0) return false
+                initialize()
+                if (!directory.exists() && !directory.mkdirs()) throw IOException("Cannot create cache directory")
+                val old = entries[name]?.size ?: 0
+                val length = file.takeIf { it.isFile }?.length() ?: 0
+                if (position > length || position.toLong() + count > BLOCK_BYTES) return false
+                val overlap = (length - position).coerceIn(0, count.toLong()).toInt()
+                val additional = count - overlap
+                if (length + additional > maxBytes) { issue.value = "缓存容量不足，部分数据未保存"; return false }
+                // Protect this growing block while evicting older blocks.
+                val protected = entries.remove(name)
+                usage.value = (usage.value - old).coerceAtLeast(0)
+                trimTo((maxBytes - length - additional).coerceAtLeast(0))
+                if (protected != null) entries[name] = protected
+                usage.value += old
+                if (usage.value - old + length + additional > maxBytes || directory.usableSpace < additional + 32L * 1024 * 1024)
+                    throw IOException("Insufficient cache space")
+                if (additional > 0) {
+                    val stream = FileOutputStream(file, true)
+                    output = stream
+                    stream.write(data, offset + overlap, additional)
+                }
+                val entry = Entry(file, file.length())
+                recordBlock(name, entry)
+                usage.value = (usage.value - old + entry.size).coerceAtLeast(0)
+                if (additional > 0 && entry.size == BLOCK_BYTES.toLong()) completed = entry
+                issue.value = null
             }
-            recordBlock(name, Entry(file, file.length()))
-            usage.value = (usage.value - old + file.length()).coerceAtLeast(0)
-            issue.value = null
-            true
+            // The open descriptor identifies this inode even if the LRU evicts it.
+            // Flushing a completed download must never serialize reads of other blocks.
+            output?.use { stream ->
+                output = null
+                if (completed != null) syncCompletedBlock(stream.fd)
+            }
+            return true
         } catch (_: IOException) {
-            issue.value = "无法写入播放缓存，请检查设备剩余存储空间"
-            false
+            synchronized(lock) {
+                if (completed != null && entries[name] === completed) remove(name)
+                issue.value = "无法写入播放缓存，请检查设备剩余存储空间"
+            }
+            return false
+        } finally {
+            // A failed write exits before the normal use/close path.
+            try { output?.close() } catch (_: IOException) {}
         }
     }
 

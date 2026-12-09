@@ -125,6 +125,11 @@ internal class NativeMpvClient(
         focusVolume = percent
         MPVLib.setPropertyDouble("volume", focusVolume * seekGain)
     }
+    fun beginSeekFade(): Long {
+        if (seekGain <= 0.55) return 0
+        seekGain(0.55)
+        return 8
+    }
     fun seekGain(gain: Double) {
         seekGain = gain
         MPVLib.setPropertyDouble("volume", focusVolume * seekGain)

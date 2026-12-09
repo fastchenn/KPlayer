@@ -221,8 +221,7 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
         if (audible) {
             // Soften the old PCM edge before the device flush. Fold a burst of
             // inputs into the latest position while the old sound ramps down.
-            client?.seekGain(0.55)
-            main.postDelayed(dispatchSeek, 8)
+            main.postDelayed(dispatchSeek, client?.beginSeekFade() ?: 0)
         } else {
             client?.seekGain(1.0)
             main.post(dispatchSeek)
