@@ -96,12 +96,23 @@ class CacheTimelineDeviceTest {
                 onMain { player.seekTo(8_000) }
                 await("Buffered seek did not reach its target") { abs(player.state.value.positionMs - 8_000) <= 250 }
                 assertEquals("Seeking inside mpv's buffer should reuse its packets", before, byteSeeks())
+                onMain { player.play() }
+                await("Playback did not resume following a paused seek") {
+                    var progressingAudio = false
+                    onMain { progressingAudio = (MPVLib.getPropertyDouble("audio-pts") ?: 0.0) > 8.3 }
+                    player.state.value.phase == PlaybackPhase.PLAYING && player.state.value.positionMs > 8_300 && progressingAudio
+                }
             }
         } finally { onMain { engine?.release(); activity.bind(null); activity.finish() } }
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
-    @Test fun partialDiskCacheShowsTheNewPictureAfterForwardBackwardAndRepeatedSeeksOffline() {
+    @Test fun partialDiskCacheShowsTheNewPictureAfterForwardBackwardAndRepeatedSeeksOffline() = verifyTransitions(false)
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
+    @Test fun partialDiskCacheSeeksWithAndroidDecoderPreferred() = verifyTransitions(true)
+
+    private fun verifyTransitions(preferHardware: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val bytes = instrumentation.context.assets.open("seek-colours.mp4").use { it.readBytes() }
@@ -141,7 +152,7 @@ class CacheTimelineDeviceTest {
                 MediaServer(bytes).use { origin ->
                     val cache = PlaybackDiskCache(directory)
                     val request = PlaybackRequest("visible-seek", origin.url, "seek-colours.mp4",
-                        preferHardware = false, sourceSizeBytes = bytes.size.toLong(), precacheBytes = 8L * 1024 * 1024)
+                        preferHardware = preferHardware, sourceSizeBytes = bytes.size.toLong(), precacheBytes = 8L * 1024 * 1024)
                     // Fix the extent before opening mpv. An unrestricted loopback origin can
                     // download a short fixture completely while probing, invalidating the comparison.
                     LoopbackMediaSource(request, diskCache = cache).use { source ->
@@ -175,6 +186,8 @@ class CacheTimelineDeviceTest {
                     onMain { packetRanges = parseSeekableRanges(MPVLib.getPropertyString("demuxer-cache-state")) }
                     assertFalse("First seek must require the on-disk white bar", packetRanges.any { 19_450L in it.startMs until it.endMs })
                     await("Missing 220 Hz opening tone at Android output") { capture.hasTone(220) }
+                    var decoder: String? = null
+                    onMain { decoder = MPVLib.getPropertyString("hwdec-current") }
                     val referencePeak = capture.recentPeak()
                     val sampleStart = capture.frames()
                     val audioLatencies = mutableListOf<Long>()
@@ -219,7 +232,7 @@ class CacheTimelineDeviceTest {
                         player.release()
                         activity.bind(null)
                         local = NativeMpvClient(activity, { _, _ -> }, {}).also {
-                            it.initialize(hardware = false, paused = false, speed = 1f, cacheEnabled = false)
+                            it.initialize(hardware = preferHardware, paused = false, speed = 1f, cacheEnabled = false)
                             it.attach(activity.video.holder.surface)
                             it.size(activity.video.width, activity.video.height)
                             it.load(file.absolutePath, 0)
@@ -230,7 +243,7 @@ class CacheTimelineDeviceTest {
                         19_450L to Color.GREEN, 9_450L to Color.RED, 29_450L to Color.BLUE,
                         22_250L to Color.GREEN, 12_250L to Color.RED, 32_250L to Color.BLUE))
                         measure(target, colour, preciseReference = true)
-                    val timings = "cached seek ms: video=$optimized local-file-exact=$times audio=$audioLatencies local-file-audio=$localAudio " +
+                    val timings = "cached seek ms ($decoder): video=$optimized local-file-exact=$times audio=$audioLatencies local-file-audio=$localAudio " +
                         "longest quiet interval=${audio.first} ms peak sample step=${audio.second} x reference peak"
                     android.util.Log.i("KPlayerSeekTest", timings)
                     instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", timings + "\n") })
