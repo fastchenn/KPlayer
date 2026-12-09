@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:usesCleartextTraffic="true">
         <activity android:name="dev.davplayer.playback.mpv.MpvTestActivity"
             android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />

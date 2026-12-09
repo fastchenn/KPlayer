@@ -67,6 +67,32 @@ class CachedMediaReaderSeekTest {
         cache, fetcher, {}, { false },
     )
 
+    @Test fun aProbeCanStopInsideTheDurablePrefixWithoutFetchingTheMissingSuffix() {
+        val cache = PlaybackDiskCache(temporary.newFolder())
+        val request = PlaybackRequest("video", "https://example.test/video.mp4", "video.mp4", sourceSizeBytes = size)
+        reader(cache).use { reader ->
+            reader.serve("HEAD", emptyMap(), ByteArrayOutputStream())
+            val key = cache.readMedia(PlaybackDiskCache.namespace(request))!!.key
+            val prefix = ByteArray(256 * 1024) { (it % 251).toByte() }
+            cache.put(key, 0L, prefix, cache.generation())
+            var headers = true
+            var received = 0
+            val from = 417
+            val stopAfterFirstPacket = object : OutputStream() {
+                override fun write(value: Int) = error("Expected a bulk response")
+                override fun write(data: ByteArray, offset: Int, count: Int) {
+                    if (headers) { headers = false; return }
+                    assertArrayEquals(prefix.copyOfRange(from, from + count), data.copyOfRange(offset, offset + count))
+                    received += count
+                    throw IOException("Demuxer has enough bytes")
+                }
+            }
+            reader.serve("GET", mapOf("range" to "bytes=$from-${block - 1}"), stopAfterFirstPacket)
+            assertTrue(received in 1..65536)
+            assertNull(requestedRanges.poll(250, TimeUnit.MILLISECONDS))
+        }
+    }
+
     @Test fun finitePrecacheWaitsAtItsLimitAndMovesWithPlaybackAndSeek() = verifyPrecache(true)
 
     @Test fun finitePrecacheDoesNotRedownloadThePrefixWhenTheServerIgnoresRange() = verifyPrecache(false)

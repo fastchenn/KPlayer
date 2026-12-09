@@ -14,6 +14,9 @@ internal class NativeMpvClient(
 ) : MPVLib.EventObserver {
     private var created = false
     private var seekCacheDisabled = false
+    private var shortCacheWait = false
+    private var focusVolume = 100.0
+    private var seekGain = 1.0
     private var lastSpeed = 1f
 
     fun initialize(hardware: Boolean, paused: Boolean, speed: Float, cacheEnabled: Boolean = true) {
@@ -27,7 +30,9 @@ internal class NativeMpvClient(
                 "msg-level" to "all=no", "config" to "no", "load-scripts" to "no",
                 "ytdl" to "no", "access-references" to "no", "autoload-files" to "no",
                 "profile" to "fast", "vo" to "gpu", "gpu-context" to "android", "opengl-es" to "yes",
-                "ao" to "audiotrack,opensles", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
+                // AAudio pulls small PCM buffers on the device clock. AudioTrack's
+                // much larger blocking writes can overlap a seek's pause/flush.
+                "ao" to "aaudio,audiotrack,opensles", "aaudio-performance-mode" to "low-latency", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
                 "idle" to "yes", "force-window" to "no", "keep-open" to "yes",
                 "pause" to if (paused) "yes" else "no", "speed" to speed.toString(),
                 // Keep pitch correction connected at 1× as well as during a temporary boost.
@@ -70,21 +75,34 @@ internal class NativeMpvClient(
         MPVLib.command(arrayOf("loadfile", url, "replace"))
     }
     fun pause(paused: Boolean) { MPVLib.setPropertyBoolean("pause", paused) }
-    fun canSeekInBuffer(currentMs: Long, targetMs: Long): Boolean =
+    fun canSeekInBuffer(targetMs: Long): Boolean =
         !seekCacheDisabled && parseSeekableRanges(seekableRangesJson()).any {
-            currentMs >= it.startMs && currentMs < it.endMs && targetMs >= it.startMs && targetMs < it.endMs
+            targetMs in it.startMs until it.endMs
         }
 
-    fun seek(positionMs: Long, reuseBuffer: Boolean = false) {
+    fun seek(positionMs: Long, reuseBuffer: Boolean = false, diskHit: Boolean = false) {
         if (!reuseBuffer && !seekCacheDisabled) {
             // The next HTTP byte request reanchors persistent read-ahead after an out-of-buffer seek.
             seekCacheDisabled = true
             MPVLib.setPropertyString("demuxer-seekable-cache", "no")
         }
-        if (reuseBuffer && seekCacheDisabled) playbackRestarted()
+        if (reuseBuffer && seekCacheDisabled) restorePacketCache()
+        // A loopback disk hit can underrun briefly while the demuxer refills.
+        // Resume after a few packets, then restore normal remote rebuffering.
+        if (diskHit != shortCacheWait) {
+            MPVLib.setPropertyDouble("cache-pause-wait", if (diskHit) 0.08 else 1.0)
+            shortCacheWait = diskHit
+        }
         MPVLib.command(arrayOf("seek", (positionMs / 1000.0).toString(), "absolute+exact"))
     }
     fun playbackRestarted() {
+        restorePacketCache()
+        if (shortCacheWait) {
+            MPVLib.setPropertyDouble("cache-pause-wait", 1.0)
+            shortCacheWait = false
+        }
+    }
+    private fun restorePacketCache() {
         if (seekCacheDisabled) {
             MPVLib.setPropertyString("demuxer-seekable-cache", "auto")
             seekCacheDisabled = false
@@ -93,7 +111,7 @@ internal class NativeMpvClient(
     fun timelineSample(playing: Boolean, speed: Float): PlaybackTimelineSample {
         val seeking = MPVLib.getPropertyBoolean("seeking") == true
         // Paused/no-op seeks must not leave cache range reporting disabled indefinitely.
-        if (seekCacheDisabled && !seeking) playbackRestarted()
+        if ((seekCacheDisabled || shortCacheWait) && !seeking) playbackRestarted()
         val position = if (seeking) null else MPVLib.getPropertyDouble("time-pos")?.let(MpvPlaybackState::secondsToMillis)
         val origin = MPVLib.getPropertyDouble("demuxer-start-time")?.takeIf { it.isFinite() }?.let { (it * 1000).toLong() } ?: 0
         return PlaybackTimelineSample(position, playing && !seeking, speed, origin)
@@ -103,7 +121,14 @@ internal class NativeMpvClient(
         MPVLib.setPropertyDouble("speed", speed.toDouble())
         lastSpeed = speed
     }
-    fun volume(percent: Double) { MPVLib.setPropertyDouble("volume", percent) }
+    fun volume(percent: Double) {
+        focusVolume = percent
+        MPVLib.setPropertyDouble("volume", focusVolume * seekGain)
+    }
+    fun seekGain(gain: Double) {
+        seekGain = gain
+        MPVLib.setPropertyDouble("volume", focusVolume * seekGain)
+    }
     fun eof() = MPVLib.getPropertyBoolean("eof-reached") == true
     fun seekableRangesJson(): String? = if (created) MPVLib.getPropertyString("demuxer-cache-state") else null
     fun addSubtitle(url: String, title: String) {
