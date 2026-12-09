@@ -470,12 +470,14 @@ internal class CachedMediaReader(
                                 if (count < 0) throw IOException("Incomplete media body")
                                 onBytesRead(count)
                                 if (aheadStopped(run)) break
+                                val complete = offset + count == current.bytes.size
+                                // A direct reader can see the last bytes as soon as write() returns,
+                                // even while fsync is in flight. Claim the next block before that.
+                                if (complete && absolute + count < precacheEnd(meta.media.size))
+                                    reserve(run, meta, currentIndex + 1)
                                 val stored = cache.append(meta.media.key, currentIndex, offset, current.bytes, offset, count, generation)
                                 absolute += count
                                 cursor = absolute
-                                val complete = offset + count == current.bytes.size
-                                // Reserve before publishing the final bytes, so the foreground cannot race it.
-                                if (complete && absolute < precacheEnd(meta.media.size)) reserve(run, meta, currentIndex + 1)
                                 synchronized(current.monitor) { current.available = offset + count; current.monitor.notifyAll() }
                                 if (complete) {
                                     synchronized(held) { held[currentIndex] = current.bytes }
