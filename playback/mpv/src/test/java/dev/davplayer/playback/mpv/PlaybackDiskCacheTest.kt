@@ -1,6 +1,10 @@
 package dev.davplayer.playback.mpv
 
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +47,40 @@ class PlaybackDiskCacheTest {
             assertEquals(3, open.read())
             assertEquals(4, open.read())
         }
+    }
+
+    @Test fun cachedSeekReadDoesNotWaitForAnotherBlocksStorageFlush() {
+        val cache = PlaybackDiskCache(temporary.newFolder())
+        val existing = byteArrayOf(17, 33)
+        cache.put(key, 0, existing, cache.generation())
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val writing = workers.submit<Boolean> {
+                val data = ByteArray(PlaybackDiskCache.BLOCK_BYTES)
+                cache.append(key, 1, 0, data, 0, data.size, cache.generation()) {
+                    started.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val packet = workers.submit<Int> { cache.openSlice(key, 0L, 1, 2, existing.size)!!.use { it.read() } }
+            assertEquals(33, packet.get(2, TimeUnit.SECONDS).toInt())
+            release.countDown()
+            assertTrue(writing.get(5, TimeUnit.SECONDS))
+        } finally { release.countDown(); workers.shutdownNow() }
+    }
+
+    @Test fun failedFlushDoesNotDeleteAReplacementForTheSameBlock() {
+        val cache = PlaybackDiskCache(temporary.newFolder())
+        val data = ByteArray(PlaybackDiskCache.BLOCK_BYTES)
+        assertFalse(cache.append(key, 0, 0, data, 0, data.size, cache.generation()) {
+            cache.clear()
+            cache.put(key, 0, byteArrayOf(17), cache.generation())
+            throw IOException("Failed flush of old inode")
+        })
+        assertArrayEquals(byteArrayOf(17), cache.read(key, 0, 1))
     }
 
     @Test fun reducingTheLimitTrimsExistingDataImmediately() {

@@ -1,6 +1,8 @@
 package dev.davplayer.playback.mpv
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import dev.davplayer.playback.api.MediaTrack
 import dev.davplayer.playback.api.TrackType
@@ -13,7 +15,14 @@ internal class NativeMpvClient(
     private val onEvent: (Int) -> Unit,
 ) : MPVLib.EventObserver {
     private var created = false
+    private val main = Handler(Looper.getMainLooper())
+    private var continuousAudio = false
+    private var continuousAudioSupported = false
+    private val stopSilentOutput = Runnable { setContinuousAudio(false) }
     private var seekCacheDisabled = false
+    private var diskSeekTiming = false
+    private var focusVolume = 100.0
+    private var seekGain = 1.0
     private var lastSpeed = 1f
 
     fun initialize(hardware: Boolean, paused: Boolean, speed: Float, cacheEnabled: Boolean = true) {
@@ -23,11 +32,18 @@ internal class NativeMpvClient(
             MPVLib.create(context.applicationContext)
             created = true
             lastSpeed = speed
+            continuousAudioSupported = cacheEnabled
+            continuousAudio = cacheEnabled && !paused
             val options = mapOf(
                 "msg-level" to "all=no", "config" to "no", "load-scripts" to "no",
                 "ytdl" to "no", "access-references" to "no", "autoload-files" to "no",
                 "profile" to "fast", "vo" to "gpu", "gpu-context" to "android", "opengl-es" to "yes",
-                "ao" to "audiotrack,opensles", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
+                // AAudio pulls small PCM buffers on the device clock. AudioTrack's
+                // much larger blocking writes can overlap a seek's pause/flush.
+                "ao" to "aaudio,audiotrack,opensles", "aaudio-performance-mode" to "low-latency",
+                // Keep the AAudio callback on its existing clock across decoder seeks.
+                // Its callback zero-fills missing PCM instead of stopping and flushing the device.
+                "audio-stream-silence" to if (continuousAudio) "yes" else "no", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
                 "idle" to "yes", "force-window" to "no", "keep-open" to "yes",
                 "pause" to if (paused) "yes" else "no", "speed" to speed.toString(),
                 // Keep pitch correction connected at 1× as well as during a temporary boost.
@@ -70,21 +86,63 @@ internal class NativeMpvClient(
         MPVLib.command(arrayOf("loadfile", url, "replace"))
     }
     fun pause(paused: Boolean) { MPVLib.setPropertyBoolean("pause", paused) }
-    fun canSeekInBuffer(currentMs: Long, targetMs: Long): Boolean =
+    fun pauseChanged(paused: Boolean) {
+        main.removeCallbacks(stopSilentOutput)
+        if (paused && continuousAudio) {
+            // Do not leave a silent hardware stream running while paused or in the background.
+            main.postDelayed(stopSilentOutput, 400)
+        } else if (!paused && continuousAudioSupported && !continuousAudio) {
+            setContinuousAudio(true)
+        }
+    }
+    fun audioReconfigured() {
+        // AudioTrack uses blocking writes rather than zero-filled device callbacks.
+        // Keep its normal pause/flush behaviour if Android falls back to that driver.
+        if (continuousAudioSupported && MPVLib.getPropertyString("current-ao") in setOf("audiotrack", "opensles")) {
+            continuousAudioSupported = false
+            main.removeCallbacks(stopSilentOutput)
+            setContinuousAudio(false)
+        }
+    }
+    private fun setContinuousAudio(enabled: Boolean) {
+        if (!created || continuousAudio == enabled) return
+        continuousAudio = enabled
+        MPVLib.setPropertyBoolean("audio-stream-silence", enabled)
+        // The option is sampled when an output is opened. Reopen on an actual
+        // pause/resume mode change only. Seeking never reopens the device.
+        MPVLib.command(arrayOf("ao-reload"))
+    }
+    fun canSeekInBuffer(targetMs: Long): Boolean =
         !seekCacheDisabled && parseSeekableRanges(seekableRangesJson()).any {
-            currentMs >= it.startMs && currentMs < it.endMs && targetMs >= it.startMs && targetMs < it.endMs
+            targetMs in it.startMs until it.endMs
         }
 
-    fun seek(positionMs: Long, reuseBuffer: Boolean = false) {
+    fun seek(positionMs: Long, reuseBuffer: Boolean = false, diskHit: Boolean = false) {
         if (!reuseBuffer && !seekCacheDisabled) {
             // The next HTTP byte request reanchors persistent read-ahead after an out-of-buffer seek.
             seekCacheDisabled = true
             MPVLib.setPropertyString("demuxer-seekable-cache", "no")
         }
-        if (reuseBuffer && seekCacheDisabled) playbackRestarted()
+        if (reuseBuffer && seekCacheDisabled) restorePacketCache()
+        // A loopback disk hit can underrun briefly while the demuxer refills.
+        // Resume after a few packets, then restore normal remote rebuffering.
+        setDiskSeekTiming(diskHit)
         MPVLib.command(arrayOf("seek", (positionMs / 1000.0).toString(), "absolute+exact"))
     }
     fun playbackRestarted() {
+        restorePacketCache()
+        setDiskSeekTiming(false)
+    }
+    private fun setDiskSeekTiming(diskHit: Boolean) {
+        if (diskHit == diskSeekTiming) return
+        diskSeekTiming = diskHit
+        MPVLib.setPropertyDouble("cache-pause-wait", if (diskHit) 0.08 else 1.0)
+        // Schedule the first decoded frame immediately. In particular MediaCodec
+        // needn't decode an extra lookahead frame or wait for Surface presentation
+        // before starting the target audio. Normal frame timing resumes on restart.
+        MPVLib.setPropertyBoolean("video-latency-hacks", diskHit)
+    }
+    private fun restorePacketCache() {
         if (seekCacheDisabled) {
             MPVLib.setPropertyString("demuxer-seekable-cache", "auto")
             seekCacheDisabled = false
@@ -93,7 +151,7 @@ internal class NativeMpvClient(
     fun timelineSample(playing: Boolean, speed: Float): PlaybackTimelineSample {
         val seeking = MPVLib.getPropertyBoolean("seeking") == true
         // Paused/no-op seeks must not leave cache range reporting disabled indefinitely.
-        if (seekCacheDisabled && !seeking) playbackRestarted()
+        if ((seekCacheDisabled || diskSeekTiming) && !seeking) playbackRestarted()
         val position = if (seeking) null else MPVLib.getPropertyDouble("time-pos")?.let(MpvPlaybackState::secondsToMillis)
         val origin = MPVLib.getPropertyDouble("demuxer-start-time")?.takeIf { it.isFinite() }?.let { (it * 1000).toLong() } ?: 0
         return PlaybackTimelineSample(position, playing && !seeking, speed, origin)
@@ -103,7 +161,19 @@ internal class NativeMpvClient(
         MPVLib.setPropertyDouble("speed", speed.toDouble())
         lastSpeed = speed
     }
-    fun volume(percent: Double) { MPVLib.setPropertyDouble("volume", percent) }
+    fun volume(percent: Double) {
+        focusVolume = percent
+        MPVLib.setPropertyDouble("volume", focusVolume * seekGain)
+    }
+    fun beginSeekFade(): Long {
+        if (seekGain <= 0.5) return 0
+        seekGain(minOf(seekGain, 0.8))
+        return 12
+    }
+    fun seekGain(gain: Double) {
+        seekGain = gain
+        MPVLib.setPropertyDouble("volume", focusVolume * seekGain)
+    }
     fun eof() = MPVLib.getPropertyBoolean("eof-reached") == true
     fun seekableRangesJson(): String? = if (created) MPVLib.getPropertyString("demuxer-cache-state") else null
     fun addSubtitle(url: String, title: String) {
@@ -133,6 +203,7 @@ internal class NativeMpvClient(
     }
 
     fun close() {
+        main.removeCallbacksAndMessages(null)
         MPVLib.removeObserver(this)
         if (created) { MPVLib.destroy(); created = false }
         if (owner === this) owner = null

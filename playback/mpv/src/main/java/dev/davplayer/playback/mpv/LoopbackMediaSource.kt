@@ -104,6 +104,7 @@ internal class LoopbackMediaSource(
     }
 
     private fun serve(socket: Socket) {
+        socket.tcpNoDelay = true
         socket.soTimeout = 15_000
         val input = BufferedInputStream(socket.getInputStream())
         val output = socket.getOutputStream()

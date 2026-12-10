@@ -2,7 +2,7 @@
 
 ## 日常维护：GitHub
 
-源码维护、测试、签名和发布均可在 GitHub 完成，本机源码无需日常同步，也不需要电脑在线。操作步骤见[通过 GitHub 更新和发布](GITHUB_RELEASE.md)。`Signed release` 使用 0.3.1 的固定发布证书。当前源码为 0.4.1 / 19，结果见 [0.4.1 验证记录](verification/v0.4.1.md)。
+源码维护、测试、签名和发布均可在 GitHub 完成，本机源码无需日常同步，也不需要电脑在线。操作步骤见[通过 GitHub 更新和发布](GITHUB_RELEASE.md)。`Signed release` 使用 0.3.1 的固定发布证书。当前源码为 0.4.2 / 20，结果见 [0.4.2 验证记录](verification/v0.4.2.md)。
 
 发布新版本时，先在 `main` 提交版本、源码清单与发布说明，再运行 `Signed release` 并勾选发布。只下载签名正式包时，不勾选发布。维护者需要独立备份密钥库、密码和别名。
 
@@ -68,13 +68,13 @@ adb shell am instrument -w -e class "$testClass#b_reopenHistoryWithoutOpenListAf
 5. 使用 Python 3.11+ 生成对应源码附件：
 
 ```powershell
-python tools/package_native_sources.py --output dist/0.4.1/k-player-0.4.1-native-sources.zip
+python tools/package_native_sources.py --output dist/0.4.2/k-player-0.4.2-native-sources.zip
 ```
 
 6. 对 APK 和源码 ZIP 生成 `SHA256SUMS.txt`，核验 ZIP 内每个原始源码归档与清单哈希一致。
 7. 将源码提交到 GitHub，为对应提交创建版本标签和 Release，上传 APK、原生源码 ZIP 与校验文件。应用源码使用该标签自动生成的 Source code ZIP / tar.gz。
 
-历史发布说明保留，不将失败日志、旧 APK、本机 SDK、Gradle 缓存或签名配置上传到代码仓库。当前版的实际测试结果见 [0.4.1 验证记录](verification/v0.4.1.md)。
+历史发布说明保留，不将失败日志、旧 APK、本机 SDK、Gradle 缓存或签名配置上传到代码仓库。当前版的实际测试结果见 [0.4.2 验证记录](verification/v0.4.2.md)。
 
 ## 本机固定 Release 签名
 

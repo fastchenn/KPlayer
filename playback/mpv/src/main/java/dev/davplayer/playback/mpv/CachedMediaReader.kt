@@ -213,15 +213,18 @@ internal class CachedMediaReader(
                 var from = (position - blockStart).toInt()
                 val length = minOf(PlaybackDiskCache.BLOCK_BYTES.toLong(), size - blockStart).toInt()
                 val to = minOf(length.toLong(), range.last - blockStart + 1).toInt()
-                val disk = cache.openSlice(meta.media.key, index, from, to, length)
+                val disk = cache.openSlice(meta.media.key, index, from, from + 1, length)
                 if (disk != null) {
                     // Send the first packets immediately, without copying a whole 2 MiB block
                     // or holding the cache lock while the decoder consumes the socket.
                     disk.use { input ->
                         val buffer = diskBuffer.value
-                        while (from < to) {
+                        // A white bar may end inside a growing block. Deliver the durable
+                        // prefix before allocating or joining a download for the suffix.
+                        val diskEnd = minOf(to.toLong(), input.length()).toInt()
+                        while (from < diskEnd) {
                             if (stopped() || epoch != seekEpoch) return true
-                            val count = minOf(buffer.size, to - from)
+                            val count = minOf(buffer.size, diskEnd - from)
                             input.readFully(buffer, 0, count)
                             if (!headersSent) { output.write(headers); headersSent = true }
                             output.write(buffer, 0, count)
@@ -236,6 +239,7 @@ internal class CachedMediaReader(
                         if (!headersSent) { output.write(headers); headersSent = true }
                         output.write(prefix, from, to - from)
                         delivered(position, to - from)
+                        from = to
                     } else {
                         val download = synchronized(readAheadLock) {
                             if (stopped() || epoch != seekEpoch) return true
@@ -256,7 +260,7 @@ internal class CachedMediaReader(
                         }
                     }
                 }
-                position = blockStart + to
+                position = blockStart + from
                 if (sequential) synchronized(readAheadLock) {
                     if (epoch == seekEpoch && readAhead === primary) {
                         consumedPosition = maxOf(consumedPosition, position)
@@ -349,8 +353,12 @@ internal class CachedMediaReader(
             playbackOffset = null
             val run = ReadAhead(epoch, position)
             readAhead = run
-            // Reserve before serving so playback joins this download instead of duplicating it.
-            reserve(run, meta, position / PlaybackDiskCache.BLOCK_BYTES)
+            // On a hit the foreground already has bytes to serve. Let the worker
+            // allocate/copy any growing block while the decoder reads its prefix.
+            val index = position / PlaybackDiskCache.BLOCK_BYTES
+            val length = minOf(PlaybackDiskCache.BLOCK_BYTES.toLong(), meta.media.size - index * PlaybackDiskCache.BLOCK_BYTES).toInt()
+            if (cache.prefixLength(meta.media.key, index, length) <= position % PlaybackDiskCache.BLOCK_BYTES)
+                reserve(run, meta, index)
             try { readAheadWorker.execute { fillAhead(run, meta, position) } }
             catch (_: RejectedExecutionException) { finishAhead(run) }
         }
@@ -462,12 +470,14 @@ internal class CachedMediaReader(
                                 if (count < 0) throw IOException("Incomplete media body")
                                 onBytesRead(count)
                                 if (aheadStopped(run)) break
+                                val complete = offset + count == current.bytes.size
+                                // A direct reader can see the last bytes as soon as write() returns,
+                                // even while fsync is in flight. Claim the next block before that.
+                                if (complete && absolute + count < precacheEnd(meta.media.size))
+                                    reserve(run, meta, currentIndex + 1)
                                 val stored = cache.append(meta.media.key, currentIndex, offset, current.bytes, offset, count, generation)
                                 absolute += count
                                 cursor = absolute
-                                val complete = offset + count == current.bytes.size
-                                // Reserve before publishing the final bytes, so the foreground cannot race it.
-                                if (complete && absolute < precacheEnd(meta.media.size)) reserve(run, meta, currentIndex + 1)
                                 synchronized(current.monitor) { current.available = offset + count; current.monitor.notifyAll() }
                                 if (complete) {
                                     synchronized(held) { held[currentIndex] = current.bytes }
