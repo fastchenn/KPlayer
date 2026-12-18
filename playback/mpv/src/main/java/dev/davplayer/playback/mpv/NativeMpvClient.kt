@@ -15,6 +15,8 @@ internal class NativeMpvClient(
     private val onEvent: (Int) -> Unit,
 ) : MPVLib.EventObserver {
     private var created = false
+    private var videoOutput = "gpu"
+    private var preferredHwdec = "no"
     private val main = Handler(Looper.getMainLooper())
     private var continuousAudio = false
     private var continuousAudioSupported = false
@@ -31,19 +33,20 @@ internal class NativeMpvClient(
         try {
             MPVLib.create(context.applicationContext)
             created = true
+            preferredHwdec = if (hardware) "mediacodec,mediacodec-copy" else "no"
             lastSpeed = speed
             continuousAudioSupported = cacheEnabled
             continuousAudio = cacheEnabled && !paused
             val options = mapOf(
                 "msg-level" to "all=no", "config" to "no", "load-scripts" to "no",
                 "ytdl" to "no", "access-references" to "no", "autoload-files" to "no",
-                "profile" to "fast", "vo" to "gpu", "gpu-context" to "android", "opengl-es" to "yes",
+                "profile" to "fast", "vo" to videoOutput, "gpu-context" to "android", "opengl-es" to "yes",
                 // AAudio pulls small PCM buffers on the device clock. AudioTrack's
                 // much larger blocking writes can overlap a seek's pause/flush.
                 "ao" to "aaudio,audiotrack,opensles", "aaudio-performance-mode" to "low-latency",
                 // Keep the AAudio callback on its existing clock across decoder seeks.
                 // Its callback zero-fills missing PCM instead of stopping and flushing the device.
-                "audio-stream-silence" to if (continuousAudio) "yes" else "no", "hwdec" to if (hardware) "mediacodec,mediacodec-copy" else "no",
+                "audio-stream-silence" to if (continuousAudio) "yes" else "no", "hwdec" to preferredHwdec,
                 "idle" to "yes", "force-window" to "no", "keep-open" to "yes",
                 "pause" to if (paused) "yes" else "no", "speed" to speed.toString(),
                 // Keep pitch correction connected at 1× as well as during a temporary boost.
@@ -70,7 +73,7 @@ internal class NativeMpvClient(
 
     fun attach(surface: Surface) {
         MPVLib.attachSurface(surface)
-        MPVLib.setPropertyString("vo", "gpu")
+        MPVLib.setPropertyString("vo", videoOutput)
         MPVLib.setPropertyString("force-window", "yes")
     }
 
@@ -78,6 +81,17 @@ internal class NativeMpvClient(
         MPVLib.setPropertyString("vo", "null")
         MPVLib.setPropertyString("force-window", "no")
         MPVLib.detachSurface()
+    }
+
+    fun updateVideoOutput(surfaceAttached: Boolean) {
+        // Profile 5 has no conventional HDR base layer. Preserve the decoded RPU
+        // metadata and let libplacebo reshape the pixels before display mapping.
+        val profile5 = MPVLib.getPropertyInt("current-tracks/video/dolby-vision-profile") == 5
+        val output = if (profile5) "gpu-next" else "gpu"
+        if (output == videoOutput) return
+        videoOutput = output
+        if (preferredHwdec != "no") MPVLib.setPropertyString("hwdec", if (profile5) "no" else preferredHwdec)
+        if (surfaceAttached) MPVLib.setPropertyString("vo", output)
     }
 
     fun size(width: Int, height: Int) { MPVLib.setPropertyString("android-surface-size", "${width}x$height") }

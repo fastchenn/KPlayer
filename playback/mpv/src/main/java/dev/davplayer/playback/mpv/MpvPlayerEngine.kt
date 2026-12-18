@@ -299,6 +299,7 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
 
     private fun refreshTracks() {
         val native = client ?: return
+        native.updateVideoOutput(surface?.isValid == true)
         var tracks = native.tracks()
         if (!subtitleSelectionChanged) {
             tracks.firstOrNull { it.type == TrackType.SUBTITLE && it.external }?.let {

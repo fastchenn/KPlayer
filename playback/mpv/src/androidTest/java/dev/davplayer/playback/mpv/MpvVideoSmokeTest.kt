@@ -3,6 +3,7 @@ package dev.davplayer.playback.mpv
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -53,6 +54,49 @@ class MpvTestActivity : Activity(), SurfaceHolder.Callback {
 
 /** Exercises the application engine, authenticated HTTP bridge, native decoder and GPU surface. */
 class MpvVideoSmokeTest {
+    @Test fun profile5KeepsItsColourAcrossSurfaceChangesAndReopeningSdr() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MpvTestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MpvTestActivity
+        val fixture = instrumentation.context.assets.open("profile5.mp4").use { it.readBytes() }
+        var engine: MpvPlayerEngine? = null
+        fun hasProfile5Picture(): Boolean {
+            if (MPVLib.getPropertyString("current-vo") != "gpu-next" ||
+                MPVLib.getPropertyString("video-params/colormatrix") != "dolbyvision") return false
+            val bitmap = copySurface(activity, 32, 32) ?: return false
+            val rgb = bitmap.getPixel(16, 16)
+            bitmap.recycle()
+            // The reference patch is red. Treating the base layer as YUV makes blue dominant.
+            return Color.red(rgb) > Color.blue(rgb) + 25 && Color.red(rgb) > Color.green(rgb) + 25
+        }
+        try {
+            await("Surface not ready") { activity.video.holder.surface.isValid }
+            TestMediaServer(fixture, requireCredentials = false).use { dv ->
+                TestMediaServer(videoFixture(), requireCredentials = false).use { sdr ->
+                    onMain {
+                        engine = MpvPlayerEngine(activity)
+                        activity.bind(engine)
+                        engine!!.open(PlaybackRequest("dv", dv.url, "video.mp4", preferHardware = true))
+                    }
+                    await("Profile 5 colours missing", ::hasProfile5Picture)
+                    onMain {
+                        activity.bind(null)
+                        activity.video = SurfaceView(activity).also { it.holder.addCallback(activity) }
+                        activity.setContentView(activity.video)
+                    }
+                    await("Replacement surface not ready") { activity.video.holder.surface.isValid }
+                    onMain { activity.bind(engine) }
+                    await("Surface reattach lost Dolby Vision colour", ::hasProfile5Picture)
+                    onMain { engine!!.open(PlaybackRequest("sdr", sdr.url, "label.DV.avi", preferHardware = true)) }
+                    await("SDR playback did not recover the preferred decoder and renderer") {
+                        engine!!.state.value.positionMs > 0 && MPVLib.getPropertyString("current-vo") == "gpu" &&
+                            MPVLib.getPropertyString("hwdec") == "mediacodec,mediacodec-copy"
+                    }
+                }
+            }
+        } finally { onMain { activity.bind(null); engine?.release(); activity.finish() } }
+    }
+
     @Test fun rendersAuthenticatedVideoAndSupportsPauseSeekSpeedAndReopen() = verifyVideoPlayback(redirect = false)
 
     @Test fun rendersVideoAfterCrossOriginRedirectWithoutLeakingCredentials() = verifyVideoPlayback(redirect = true)
@@ -219,13 +263,22 @@ class MpvVideoSmokeTest {
         } finally { onMain { activity.bind(null); engine?.release(); activity.finish() } }
     }
 
-    private fun whitePixels(activity: MpvTestActivity): Int {
-        val bitmap = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
+    private fun copySurface(activity: MpvTestActivity, width: Int, height: Int): Bitmap? {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val copied = CountDownLatch(1)
         val result = AtomicInteger(-1)
         onMain { PixelCopy.request(activity.video, bitmap, { result.set(it); copied.countDown() }, Handler(Looper.getMainLooper())) }
         assertTrue(copied.await(5, TimeUnit.SECONDS))
+        if (result.get() == PixelCopy.ERROR_SOURCE_NO_DATA) {
+            bitmap.recycle()
+            return null
+        }
         assertEquals(PixelCopy.SUCCESS, result.get())
+        return bitmap
+    }
+
+    private fun whitePixels(activity: MpvTestActivity): Int {
+        val bitmap = checkNotNull(copySurface(activity, 360, 640)) { "No decoded frame on the surface" }
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         bitmap.recycle()
@@ -263,12 +316,7 @@ class MpvVideoSmokeTest {
                 assertFalse("WebDAV credentials reached the media server", server.credentialsLeaked.get())
                 assertTrue(server.ranges.get() > 0)
 
-                val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-                val copied = CountDownLatch(1)
-                val copyResult = AtomicInteger(-1)
-                onMain { PixelCopy.request(activity.video, bitmap, { result -> copyResult.set(result); copied.countDown() }, Handler(Looper.getMainLooper())) }
-                assertTrue(copied.await(5, TimeUnit.SECONDS))
-                assertEquals(PixelCopy.SUCCESS, copyResult.get())
+                val bitmap = checkNotNull(copySurface(activity, 64, 64)) { "No decoded frame on the surface" }
                 val pixel = bitmap.getPixel(32, 32)
                 bitmap.recycle()
                 assertTrue("Native GPU surface is black", android.graphics.Color.red(pixel) > 100)
