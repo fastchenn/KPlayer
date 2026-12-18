@@ -64,15 +64,20 @@ class MpvVideoSmokeTest {
         fun outputReady(width: Int) = MPVLib.getPropertyInt("video-out-params/w") == width &&
             MPVLib.getPropertyString("video-out-params/colormatrix") == "dolbyvision"
 
+        val failedSamples = mutableListOf<String>()
         fun sample(rate: Float, baseline: Boolean = false) {
+            await("Audio clock not ready at ${rate}x") {
+                MPVLib.getPropertyDouble("audio-pts") != null && MPVLib.getPropertyDouble("avsync") != null
+            }
             val audioStart = checkNotNull(MPVLib.getPropertyDouble("audio-pts"))
-            val videoStart = checkNotNull(MPVLib.getPropertyDouble("video-pts"))
             val start = SystemClock.elapsedRealtime()
             var previous = Color.BLACK
             var changes = 0
             var lastChange = start
             var longestHold = 0L
+            var worstAvSync = 0.0
             while (SystemClock.elapsedRealtime() - start < 1800) {
+                worstAvSync = maxOf(worstAvSync, abs(checkNotNull(MPVLib.getPropertyDouble("avsync"))))
                 val bitmap = copySurface(activity, 32, 32)
                 if (bitmap != null) {
                     val rgb = bitmap.getPixel(16, 16)
@@ -93,16 +98,13 @@ class MpvVideoSmokeTest {
             val end = SystemClock.elapsedRealtime()
             longestHold = maxOf(longestHold, end - lastChange)
             val audio = checkNotNull(MPVLib.getPropertyDouble("audio-pts")) - audioStart
-            val video = checkNotNull(MPVLib.getPropertyDouble("video-pts")) - videoStart
             val expected = (end - start) * rate / 1000.0
-            val report = "Profile 5 ${rate}x baseline=$baseline expected=$expected audio=$audio video=$video " +
+            val report = "Profile 5 ${rate}x baseline=$baseline expected=$expected audio=$audio worstAvSync=$worstAvSync " +
                 "visibleChanges=$changes longestVisibleHoldMs=$longestHold"
             android.util.Log.i("KPlayerDvSpeed", report)
             instrumentation.sendStatus(0, Bundle().apply { putString("stream", report + "\n") })
-            if (!baseline) {
-                assertTrue(report, audio > expected * 0.85 && video > expected * 0.85)
-                assertTrue(report, abs(video - audio) < 0.45)
-                assertTrue(report, changes >= 6 && longestHold < 650)
+            if (!baseline && (audio < expected * 0.85 || worstAvSync >= 0.45 || changes < 6 || longestHold >= 650)) {
+                failedSamples.add(report)
             }
         }
         try {
@@ -137,6 +139,7 @@ class MpvVideoSmokeTest {
                 await("Normal speed did not restore UHD rendering") {
                     outputReady(3840) && MPVLib.getPropertyString("framedrop") == "vo"
                 }
+                assertTrue(failedSamples.joinToString("\n"), failedSamples.isEmpty())
             }
         } finally { onMain { activity.bind(null); engine?.release(); activity.finish() } }
     }
