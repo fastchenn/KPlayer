@@ -137,6 +137,7 @@ class MpvPlayerEngine(context: Context, private val diskCache: PlaybackDiskCache
                                     refreshTracks()
                                 }
                                 MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG -> client?.audioReconfigured()
+                                MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> client?.updateVideoOutput(surface?.isValid == true)
                                 MPVLib.MpvEvent.MPV_EVENT_SEEK -> source?.nativeSeek()
                                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                                     client?.playbackRestarted()

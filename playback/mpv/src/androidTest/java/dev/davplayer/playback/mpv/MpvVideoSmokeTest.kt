@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -54,6 +55,92 @@ class MpvTestActivity : Activity(), SurfaceHolder.Callback {
 
 /** Exercises the application engine, authenticated HTTP bridge, native decoder and GPU surface. */
 class MpvVideoSmokeTest {
+    @Test fun uhdProfile5SpeedKeepsVideoMovingWithAudio() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MpvTestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MpvTestActivity
+        val bytes = instrumentation.context.assets.open("profile5-uhd.mp4").use { it.readBytes() }
+        var engine: MpvPlayerEngine? = null
+        fun outputReady(width: Int) = MPVLib.getPropertyInt("video-out-params/w") == width &&
+            MPVLib.getPropertyString("video-out-params/colormatrix") == "dolbyvision"
+
+        fun sample(rate: Float, baseline: Boolean = false) {
+            val audioStart = checkNotNull(MPVLib.getPropertyDouble("audio-pts"))
+            val videoStart = checkNotNull(MPVLib.getPropertyDouble("video-pts"))
+            val start = SystemClock.elapsedRealtime()
+            var previous = Color.BLACK
+            var changes = 0
+            var lastChange = start
+            var longestHold = 0L
+            while (SystemClock.elapsedRealtime() - start < 1800) {
+                val bitmap = copySurface(activity, 32, 32)
+                if (bitmap != null) {
+                    val rgb = bitmap.getPixel(16, 16)
+                    bitmap.recycle()
+                    val red = Color.red(rgb)
+                    val delta = maxOf(abs(red - Color.red(previous)), abs(Color.green(rgb) - Color.green(previous)),
+                        abs(Color.blue(rgb) - Color.blue(previous)))
+                    if (red > Color.blue(rgb) + 25 && red > Color.green(rgb) + 25 && delta > 3) {
+                        val now = SystemClock.elapsedRealtime()
+                        longestHold = maxOf(longestHold, now - lastChange)
+                        lastChange = now
+                        previous = rgb
+                        changes++
+                    }
+                }
+                SystemClock.sleep(35)
+            }
+            val end = SystemClock.elapsedRealtime()
+            longestHold = maxOf(longestHold, end - lastChange)
+            val audio = checkNotNull(MPVLib.getPropertyDouble("audio-pts")) - audioStart
+            val video = checkNotNull(MPVLib.getPropertyDouble("video-pts")) - videoStart
+            val expected = (end - start) * rate / 1000.0
+            val report = "Profile 5 ${rate}x baseline=$baseline expected=$expected audio=$audio video=$video " +
+                "visibleChanges=$changes longestVisibleHoldMs=$longestHold"
+            android.util.Log.i("KPlayerDvSpeed", report)
+            instrumentation.sendStatus(0, Bundle().apply { putString("stream", report + "\n") })
+            if (!baseline) {
+                assertTrue(report, audio > expected * 0.85 && video > expected * 0.85)
+                assertTrue(report, abs(video - audio) < 0.45)
+                assertTrue(report, changes >= 6 && longestHold < 650)
+            }
+        }
+        try {
+            await("Surface not ready") { activity.video.holder.surface.isValid }
+            TestMediaServer(bytes, requireCredentials = false).use { server ->
+                val player = MpvPlayerEngine(activity).also { engine = it }
+                onMain {
+                    activity.bind(player)
+                    player.open(PlaybackRequest("uhd-dv", server.url, "movie.mp4", preferHardware = true, speed = 2f))
+                }
+                await("Remembered 2x speed did not select 1080p Dolby output") { outputReady(1920) }
+                // Reproduce the previous APK's full-resolution rendering for a same-device reference.
+                onMain {
+                    MPVLib.command(arrayOf("vf", "remove", "@dv-speed"))
+                    MPVLib.setPropertyString("framedrop", "vo")
+                }
+                await("Full-resolution reference did not start") {
+                    outputReady(3840) && (MPVLib.getPropertyDouble("audio-pts") ?: 0.0) > 0.4
+                }
+                sample(2f, baseline = true)
+                onMain { player.setSpeed(1f); player.seekTo(1000) }
+                await("Reference did not rewind") { player.state.value.positionMs in 800L..2300L && outputReady(3840) }
+                for (rate in listOf(1.25f, 1.5f, 2f)) {
+                    onMain { player.setSpeed(rate) }
+                    await("Missing 1080p Dolby output at ${rate}x") {
+                        outputReady(1920) && player.state.value.speed == rate &&
+                            MPVLib.getPropertyString("framedrop") == "decoder+vo"
+                    }
+                    sample(rate)
+                }
+                onMain { player.setSpeed(1f) }
+                await("Normal speed did not restore UHD rendering") {
+                    outputReady(3840) && MPVLib.getPropertyString("framedrop") == "vo"
+                }
+            }
+        } finally { onMain { activity.bind(null); engine?.release(); activity.finish() } }
+    }
+
     @Test fun profile5KeepsItsColourAcrossSurfaceChangesAndReopeningSdr() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MpvTestActivity::class.java)

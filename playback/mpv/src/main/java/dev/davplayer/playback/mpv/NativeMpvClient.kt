@@ -17,6 +17,8 @@ internal class NativeMpvClient(
     private var created = false
     private var videoOutput = "gpu"
     private var preferredHwdec = "no"
+    private var largeProfile5Video = false
+    private var fastVideoFilter = false
     private val main = Handler(Looper.getMainLooper())
     private var continuousAudio = false
     private var continuousAudioSupported = false
@@ -88,10 +90,32 @@ internal class NativeMpvClient(
         // metadata and let libplacebo reshape the pixels before display mapping.
         val profile5 = MPVLib.getPropertyInt("current-tracks/video/dolby-vision-profile") == 5
         val output = if (profile5) "gpu-next" else "gpu"
-        if (output == videoOutput) return
-        videoOutput = output
-        if (preferredHwdec != "no") MPVLib.setPropertyString("hwdec", if (profile5) "no" else preferredHwdec)
-        if (surfaceAttached) MPVLib.setPropertyString("vo", output)
+        if (output != videoOutput) {
+            videoOutput = output
+            if (preferredHwdec != "no") MPVLib.setPropertyString("hwdec", if (profile5) "no" else preferredHwdec)
+            if (surfaceAttached) MPVLib.setPropertyString("vo", output)
+        }
+        largeProfile5Video = profile5 && listOf("w", "h").any { axis ->
+            val size = MPVLib.getPropertyInt("current-tracks/video/demux-$axis")
+                ?.takeIf { it > 0 } ?: MPVLib.getPropertyInt("video-dec-params/$axis")
+            (size ?: 0) > 1920
+        }
+        updateFastVideoFilter()
+    }
+
+    private fun updateFastVideoFilter() {
+        val enable = largeProfile5Video && lastSpeed > 1f
+        if (enable == fastVideoFilter) return
+        fastVideoFilter = enable
+        // Keep the original 10-bit samples' colour representation and frame RPU.
+        // Halving both axes of UHD cuts the texture upload to one quarter.
+        if (enable) {
+            MPVLib.command(arrayOf("vf", "add", "@dv-speed:lavfi=[scale=w=1920:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear]"))
+        } else {
+            MPVLib.command(arrayOf("vf", "remove", "@dv-speed"))
+        }
+        // Only skip non-reference HEVC pictures when the decoder actually falls behind audio.
+        MPVLib.setPropertyString("framedrop", if (enable) "decoder+vo" else "vo")
     }
 
     fun size(width: Int, height: Int) { MPVLib.setPropertyString("android-surface-size", "${width}x$height") }
@@ -174,6 +198,7 @@ internal class NativeMpvClient(
         if (speed == lastSpeed) return
         MPVLib.setPropertyDouble("speed", speed.toDouble())
         lastSpeed = speed
+        updateFastVideoFilter()
     }
     fun volume(percent: Double) {
         focusVolume = percent

@@ -17,6 +17,10 @@ def main():
     root = Path(__file__).resolve().parents[1]
     def ffmpeg(*args):
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)], check=True)
+    ffmpeg("-stream_loop", "5", "-i", root / "playback/mpv/src/test/resources/profile5-uhd-loop.mp4",
+           "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=18",
+           "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-tag:v", "dvh1", "-strict", "unofficial",
+           "-c:a", "aac", "-b:a", "48k", "-t", "18", "-movflags", "+faststart", output / "profile5-uhd.mp4")
     ffmpeg("-i", root / "playback/mpv/src/test/resources/timeline-vbr.mkv", "-c:v", "copy", "-c:a", "aac", "-b:a", "32k", output / "timeline-vbr.mp4")
     with (output / "timeline-vbr-mp4-packets.json").open("w") as report:
         subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=stream_index,pts_time,duration_time,pos,size,flags", "-of", "json", str(output / "timeline-vbr.mp4")], stdout=report, check=True)

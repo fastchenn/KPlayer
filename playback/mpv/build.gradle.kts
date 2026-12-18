@@ -118,6 +118,7 @@ val cacheFixtures = layout.buildDirectory.dir("cache-fixtures")
 val generateCacheFixtures by tasks.registering(Exec::class) {
     inputs.file(rootProject.file("tools/generate_cache_fixtures.py"))
     inputs.file(file("src/test/resources/timeline-vbr.mkv"))
+    inputs.file(file("src/test/resources/profile5-uhd-loop.mp4"))
     outputs.dir(cacheFixtures)
     commandLine("python3", rootProject.file("tools/generate_cache_fixtures.py"), "--output", cacheFixtures.get().asFile)
 }
