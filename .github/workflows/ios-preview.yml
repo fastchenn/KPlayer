@@ -1,0 +1,33 @@
+name: iOS unsigned preview
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths:
+      - 'ios/Sources/**'
+      - 'ios/Tests/**'
+      - 'ios/build.sh'
+      - 'ios/Info.plist'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test WebDAV and build unsigned device IPA
+        run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KPlayer-iOS-unsigned
+          path: |
+            ios/build/*.ipa
+            ios/build/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
