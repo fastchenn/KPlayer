@@ -4,7 +4,7 @@
 
 ## 试用
 
-1. 在 GitHub Actions 的 **iOS unsigned preview** 成功运行页下载 **KPlayer-iOS-unsigned**。解压外层 ZIP，保留其中的 IPA 和 SHA256SUMS.txt。
+1. 在 GitHub Actions 的 **iOS unsigned preview** 成功运行页直接下载 IPA，或下载 **KPlayer-iOS-unsigned**。解压外层 ZIP，保留其中的 IPA 和 SHA256SUMS.txt。
 2. 用自己的 iOS 签名工具为 IPA 签名后安装。要覆盖安装后续测试包并保留数据，请保持相同的签名团队和应用标识。
 3. 打开「本地文件」选择系统支持的 MP4 试播。也可以选择「添加 WebDAV」，输入完整的目录地址和可选的 Basic 账号密码。服务器需支持 PROPFIND 和 HTTP Range，并返回正确的 Content-Range。目录重定向请直接填写最终地址。
 4. 在目录内搜索、下拉刷新，点选视频播放。使用系统播放器的进度条、倍速及内嵌音轨和字幕菜单。关闭播放后可从首页继续观看。左滑连接可移除连接和相关记录。

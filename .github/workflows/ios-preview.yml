@@ -14,15 +14,15 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Test WebDAV and build unsigned device IPA
         run: bash ios/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: KPlayer-iOS-unsigned
           path: |
@@ -30,4 +30,11 @@ jobs:
             ios/build/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
+          retention-days: 30
+      - name: Direct IPA download
+        uses: actions/upload-artifact@v7
+        with:
+          path: ios/build/KPlayer-iOS-0.1.0-unsigned.ipa
+          archive: false
+          if-no-files-found: error
           retention-days: 30

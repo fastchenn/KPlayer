@@ -32,7 +32,8 @@ if codesign -d "$app/KPlayer" 2>/dev/null; then
 fi
 if codesign -d "$app/KPlayer" 2>/dev/null; then exit 1; fi
 xcrun lipo -verify_arch arm64 "$app/KPlayer"
-xcrun vtool -show-build "$app/KPlayer" | grep -E 'platform +IOS$'
+xcrun vtool -show-build "$app/KPlayer" | tee build/platform.txt
+grep -E 'platform +IOS[[:space:]]*$' build/platform.txt
 (
     cd build
     ipa=KPlayer-iOS-0.1.0-unsigned.ipa
