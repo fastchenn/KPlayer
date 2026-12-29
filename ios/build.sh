@@ -41,3 +41,16 @@ xcrun vtool -show-build "$app/KPlayer" | grep -E 'platform +IOS$'
     unzip -t "$ipa"
     shasum -a 256 "$ipa" | tee SHA256SUMS.txt
 )
+
+# Exercise the real AVAssetResourceLoader against a disposable WebDAV server.
+xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+    Sources/DAV.swift Sources/Stream.swift Tests/StreamTests.swift -o build/stream-tests
+rm -f build/port
+python3 Tests/server.py build/port &
+fixture=$!
+trap 'kill "$fixture" 2>/dev/null || true' EXIT
+for i in {1..60}; do
+    if [[ -s build/port ]]; then break; fi
+    sleep 0.1
+done
+python3 -c 'import subprocess, sys; subprocess.run(["build/stream-tests", sys.argv[1]], check=True, timeout=45)' "$(cat build/port)"
