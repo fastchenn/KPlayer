@@ -1,15 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 sdk="$PWD/sdk/iPhoneOS16.5.sdk"
-if ! command -v ld64.lld || ! command -v convert; then
+if ! command -v lld-18 || ! command -v convert; then
     sudo apt-get update -qq
-    sudo apt-get install -y lld imagemagick
+    sudo apt-get install -y --no-install-recommends lld-18 imagemagick
 fi
 app=ios/build/Payload/KPlayer.app
 mkdir -p "$app"
 clang -target arm64-apple-ios16.0 -isysroot "$sdk" -fobjc-arc -fblocks -Os -Wall \
     -Werror=objc-method-access -Werror=incompatible-pointer-types -c ios/Portable/main.m -o ios/build/main.o
-ld64.lld -arch arm64 -platform_version ios 16.0 16.5 -syslibroot "$sdk" -no_adhoc_codesign \
+lld-18 -flavor darwin -arch arm64 -platform_version ios 16.0 16.5 -syslibroot "$sdk" -no_adhoc_codesign \
     -o "$app/KPlayer" ios/build/main.o -lSystem -lobjc -framework Foundation -framework UIKit \
     -framework AVKit -framework AVFoundation -framework CoreMedia -framework Security \
     -framework UniformTypeIdentifiers -framework CoreFoundation -framework CoreGraphics

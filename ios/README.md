@@ -2,7 +2,16 @@
 
 此分支单独构建适用于 iOS / iPadOS 16 及以上设备的 ARM64 IPA。应用标识为 `dev.davplayer.ios`。未使用 Android 发布证书，不含 Apple 签名和描述文件。
 
-## 试用
+## UIKit 真机测试包
+
+在 **iOS ARM64 portable build** 运行页下载 `KPlayer-iOS-0.1.0-preview.ipa`，或选择含校验文件的 ZIP。IPA 未签名，安装前请使用自己的 iOS 签名工具。适用于 iOS 16 及以上系统。这个版本以 UIKit 实现界面，使用系统播放器。它与下方的 SwiftUI 版本使用同一个应用标识，保存数据的格式不同，建议选用其中一个版本。
+
+- 可从「本地文件」试播系统支持的 MP4、MOV、M4V 及常见音频。暂不支持 MKV、外挂字幕和持久媒体缓存。
+- 「添加 WebDAV」支持匿名或 Basic 认证。请填写最终目录地址，服务器需要支持 PROPFIND 和 Range。建议使用 HTTPS。保存时凭据存入设备钥匙串，选择「仅本次连接」则不保存连接和历史记录。
+- 点击目录进入，下拉刷新，顶部可搜索。已保存的连接可在首页继续最近一条远程播放记录。左滑可移除连接和记录。
+- `Portable/` 是这个版本的源码。Linux 构建使用 Clang 和 LLD，通过工作流中固定提交的 Theos iPhoneOS 16.5 接口文件链接系统公开框架。安装包只包含本项目可执行文件、图标和 Info.plist。构建检查 Mach-O 架构、运行平台、动态库路径、签名状态及 ZIP 完整性，不代表真机测试。
+
+## SwiftUI 版本试用
 
 1. 在 GitHub Actions 的 **iOS unsigned preview** 成功运行页直接下载 IPA，或下载 **KPlayer-iOS-unsigned**。解压外层 ZIP，保留其中的 IPA 和 SHA256SUMS.txt。
 2. 用自己的 iOS 签名工具为 IPA 签名后安装。要覆盖安装后续测试包并保留数据，请保持相同的签名团队和应用标识。
