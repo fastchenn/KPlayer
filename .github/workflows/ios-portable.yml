@@ -1,0 +1,42 @@
+name: iOS ARM64 portable build
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths:
+      - 'ios/Portable/**'
+      - '.github/workflows/ios-portable.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: theos/sdks
+          ref: 87295f1333980f7d0d6f69a0c6ba57fa11fe5c6d
+          path: sdk
+          sparse-checkout: |
+            iPhoneOS16.5.sdk/usr
+            iPhoneOS16.5.sdk/System/Library/Frameworks
+          persist-credentials: false
+      - run: bash ios/Portable/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ios/build/KPlayer-iOS-0.1.0-preview.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: KPlayer-iOS-preview-with-checksum
+          path: |
+            ios/build/*.ipa
+            ios/build/SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 30
