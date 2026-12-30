@@ -27,22 +27,23 @@ static NSString *kpTime(double seconds) {
 @end
 @implementation WhiteBar
 - (void)drawRect:(CGRect)rect {
-    CGFloat w=self.bounds.size.width-16,y=self.bounds.size.height/2;
-    [UIColor.darkGrayColor setFill]; UIRectFill(CGRectMake(8,y-2,w,4));
-    if (self.duration<=0) return;
-    [UIColor.whiteColor setFill];
-    if (self.source.total && self.source.total==self.source.saved) UIRectFill(CGRectMake(8,y-2,w,4));
-    else for (NSArray *r in self.source.bars) {
-        double start=[r[0] doubleValue]/self.duration,end=MIN(1,[r[1] doubleValue]/self.duration);
-        if (end>start) UIRectFill(CGRectMake(8+start*w,y-2,(end-start)*w,4));
+    CGFloat w=self.bounds.size.width-4,y=self.bounds.size.height/2;
+    [outline() setFill]; [[UIBezierPath bezierPathWithRoundedRect:box(2,y-3,w,6) cornerRadius:3] fill];
+    if (self.duration>0) {
+        [[UIColor.whiteColor colorWithAlphaComponent:.65] setFill];
+        if (self.source.total && self.source.total==self.source.saved) UIRectFill(box(2,y-3,w,6));
+        else for (NSArray *r in self.source.bars) {
+            double start=[r[0] doubleValue]/self.duration,end=MIN(1,[r[1] doubleValue]/self.duration);
+            if (end>start) UIRectFill(box(2+start*w,y-3,(end-start)*w,6));
+        }
     }
-    [mint() setFill];
-    CGFloat x=w*MIN(1,MAX(0,self.now/self.duration));
-    UIRectFill(CGRectMake(8,y+3,x,2));
-    [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(1+x,y-7,14,14)] fill];
+    [[mint() colorWithAlphaComponent:self.enabled?1:.38] setFill];
+    CGFloat x=self.duration>0?w*MIN(1,MAX(0,self.now/self.duration)):0;
+    UIRectFill(box(2,y-1,x,2));
+    [[UIBezierPath bezierPathWithRoundedRect:box(.5+x,y-10,3,20) cornerRadius:1.5] fill];
 }
 - (void)move:(UITouch *)touch {
-    self.now=self.duration*MIN(1,MAX(0,([touch locationInView:self].x-8)/MAX(1,self.bounds.size.width-16)));
+    self.now=self.duration*MIN(1,MAX(0,([touch locationInView:self].x-2)/MAX(1,self.bounds.size.width-4)));
     [self setNeedsDisplay];
 }
 - (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event { [self move:touch]; return YES; }
@@ -52,6 +53,7 @@ static NSString *kpTime(double seconds) {
 }
 @end
 
+#import "Episodes.h"
 @interface Watch : UIViewController <UIDocumentPickerDelegate,UIGestureRecognizerDelegate> {
     mpv_handle *_mpv;
 }
@@ -67,79 +69,24 @@ static NSString *kpTime(double seconds) {
 @property(nonatomic) BOOL scoped,closed,loaded,paused,swiping,ended;
 @property(nonatomic) double position,duration,swipeStart,rate,lastTouch,toastUntil;
 @property(nonatomic) int ticks;
+@property(nonatomic,strong) NSDictionary *sizes;
+@property(nonatomic,strong) NSArray *demoFiles;
+@property(nonatomic,copy) NSString *serverName;
+@property(nonatomic,strong) UIView *header,*meta,*preview,*topInfo,*divider;
+@property(nonatomic,strong) UIButton *rewindButton,*advanceButton,*expandButton,*lockButton,*audio,*retry;
+@property(nonatomic,strong) UILabel *endTime,*fileInfo,*gestureLabel;
+@property(nonatomic,strong) CAGradientLayer *topShade,*bottomShade;
+@property(nonatomic) BOOL demo,explicitResume,fullscreen,locked,boosting;
+@property(nonatomic) UIInterfaceOrientation originalOrientation;
+@property(nonatomic) double sampleTime;
+@property(nonatomic) long long bytesPerSecond,lastBytes;
 @end
 @implementation Watch
-- (BOOL)prefersStatusBarHidden { return YES; }
-- (UIButton *)button:(NSString *)icon label:(NSString *)title action:(SEL)action {
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
-    if (icon) [b setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
-    else [b setTitle:title forState:UIControlStateNormal];
-    b.accessibilityLabel=title; b.tintColor=mint();
-    if (action) [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    else b.showsMenuAsPrimaryAction=YES;
-    return b;
-}
-- (void)show:(NSString *)s {
-    self.toast.text=s; self.toast.hidden=NO; self.toastUntil=CACurrentMediaTime()+2.5;
-}
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title=self.url.lastPathComponent; self.view.backgroundColor=UIColor.blackColor;
-    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
-    self.temp=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    self.surface=[VideoSurface layer]; self.surface.opaque=YES;
-    [self.view.layer addSublayer:self.surface];
-    self.toast=[UILabel new]; self.toast.textAlignment=NSTextAlignmentCenter; self.toast.numberOfLines=3;
-    self.toast.backgroundColor=[UIColor colorWithWhite:0 alpha:0.7]; self.toast.textColor=UIColor.whiteColor;
-    self.toast.font=[UIFont boldSystemFontOfSize:15]; self.toast.layer.cornerRadius=12; self.toast.clipsToBounds=YES;
-    [self.view addSubview:self.toast]; [self show:@"正在打开…"];
-    self.controls=[UIView new]; self.controls.backgroundColor=[UIColor colorWithWhite:0 alpha:0.76];
-    [self.view addSubview:self.controls];
-    self.clock=[UILabel new]; self.status=[UILabel new];
-    for (UILabel *label in @[self.clock,self.status]) {
-        label.textColor=UIColor.whiteColor; label.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium];
-        label.adjustsFontSizeToFitWidth=YES; [self.controls addSubview:label];
-    }
-    self.status.textColor=mint(); self.status.textAlignment=NSTextAlignmentRight;
-    self.bar=[WhiteBar new]; self.bar.source=self.stream; self.bar.backgroundColor=UIColor.clearColor;
-    [self.bar addTarget:self action:@selector(slide) forControlEvents:UIControlEventValueChanged]; [self.controls addSubview:self.bar];
-    self.toggle=[self button:@"pause.fill" label:@"暂停或播放" action:@selector(playPause)];
-    self.rate=[defaults() doubleForKey:@"speed"]?:1;
-    self.speed=[self button:nil label:@"1×" action:NULL];
-    self.tracks=[self button:@"captions.bubble" label:@"字幕与音轨" action:NULL];
-    self.episodes=[self button:@"list.bullet" label:@"选集" action:NULL];
-    self.episodes.enabled=self.stream.siblings.count>0;
-    NSArray *buttons=@[[self button:@"gobackward.10" label:@"退后十秒" action:@selector(backTen)],self.toggle,
-                       [self button:@"goforward.10" label:@"前进十秒" action:@selector(nextTen)],self.speed,self.tracks,self.episodes];
-    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:buttons]; stack.tag=77;
-    stack.distribution=UIStackViewDistributionFillEqually; [self.controls addSubview:stack];
-    [self menus];
-    for (UIGestureRecognizer *g in @[[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap)],
-          [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swipe:)],
-          [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)]]) {
-        g.delegate=self; [self.view addGestureRecognizer:g];
-    }
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(foreground:) name:UIApplicationWillEnterForegroundNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(interruption:) name:AVAudioSessionInterruptionNotification object:nil];
-}
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    CGRect b=self.view.bounds; UIEdgeInsets e=self.view.safeAreaInsets;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    self.surface.frame=b; CGFloat scale=UIScreen.mainScreen.scale;
-    self.surface.contentsScale=scale; self.surface.drawableSize=CGSizeMake(b.size.width*scale,b.size.height*scale);
-    [CATransaction commit];
-    CGFloat w=b.size.width-e.left-e.right;
-    self.controls.frame=CGRectMake(e.left,b.size.height-e.bottom-110,w,110);
-    self.clock.frame=CGRectMake(18,4,w*0.54-18,20); self.status.frame=CGRectMake(w*0.54,4,w*0.46-18,20);
-    self.bar.frame=CGRectMake(10,23,w-20,37); [self.bar setNeedsDisplay];
-    [self.controls viewWithTag:77].frame=CGRectMake(8,59,w-16,48);
-    self.toast.frame=CGRectMake(e.left+20,(b.size.height-68)/2,w-40,68);
-}
+#import "PlayerLayout.inc"
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (self.timer || self.closed) return;
+    if (self.timer || self.closed || self.demo) return;
+    self.sampleTime=CACurrentMediaTime();
     self.lastTouch=CACurrentMediaTime(); UIApplication.sharedApplication.idleTimerDisabled=YES;
     self.timer=[NSTimer scheduledTimerWithTimeInterval:0.18 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:NULL];
@@ -157,7 +104,7 @@ static NSString *kpTime(double seconds) {
 }
 - (void)failure:(NSString *)reason {
     self.toast.text=reason?:@"无法打开媒体，请检查格式或网络。"; self.toast.hidden=NO;
-    self.toastUntil=DBL_MAX; [self visible:YES];
+    self.toastUntil=DBL_MAX; self.retry.hidden=NO; self.locked=NO; [self visible:YES]; [self.view setNeedsLayout];
 }
 - (void)start {
     _mpv=mpv_create();
@@ -165,7 +112,7 @@ static NSString *kpTime(double seconds) {
     int64_t wid=(int64_t)(__bridge void *)self.surface;
     mpv_set_option(_mpv,"wid",MPV_FORMAT_INT64,&wid);
     NSDictionary *opts=@{@"vo":@"gpu-next",@"gpu-api":@"vulkan",@"gpu-context":@"moltenvk",
-                         @"hwdec":@"videotoolbox",@"config":@"no",@"load-scripts":@"no",
+                         @"hwdec":[defaults() boolForKey:@"softwareOnly"]?@"no":@"videotoolbox",@"config":@"no",@"load-scripts":@"no",
                          @"sub-auto":@"no",@"audio-file-auto":@"no",@"autoload-files":@"no",
                          @"ytdl":@"no",@"osc":@"no",@"input-default-bindings":@"no",
                          @"keep-open":@"yes",@"idle":@"yes",@"cache":@"yes",@"demuxer-max-bytes":@"32MiB",
@@ -173,8 +120,8 @@ static NSString *kpTime(double seconds) {
                          @"slang":@"zh,chi,zho,chs,cht",@"sub-font":@"PingFang SC",@"sub-font-size":@"43",
                          @"speed":[NSString stringWithFormat:@"%g",self.rate]};
     for (NSString *k in opts) mpv_set_option_string(_mpv,k.UTF8String,[opts[k] UTF8String]);
-    NSDictionary *last=[defaults() dictionaryForKey:@"resume"];
-    if (self.libraryID && [last[@"key"] isEqual:self.libraryID] && [last[@"url"] isEqual:self.url.absoluteString])
+    NSDictionary *last=watched(self.libraryID,self.url);
+    if (last && ![last[@"completed"] boolValue] && (self.explicitResume || ![defaults() boolForKey:@"noResume"]))
         mpv_set_option_string(_mpv,"start",[last[@"seconds"] stringValue].UTF8String);
     if (mpv_initialize(_mpv)<0) { [self failure:@"libmpv 初始化失败。"]; return; }
     if (self.stream && mpv_stream_cb_add_ro(_mpv,"kplayer",(__bridge void *)self.stream,kpOpenMedia)<0) {
@@ -185,7 +132,7 @@ static NSString *kpTime(double seconds) {
     mpv_observe_property(_mpv,3,"pause",MPV_FORMAT_FLAG);
     mpv_observe_property(_mpv,4,"eof-reached",MPV_FORMAT_FLAG);
     mpv_observe_property(_mpv,5,"track-list/count",MPV_FORMAT_INT64);
-    mpv_observe_property(_mpv,6,"hwdec-current",MPV_FORMAT_STRING);
+    mpv_observe_property(_mpv,6,"paused-for-cache",MPV_FORMAT_FLAG);
     NSString *path=self.stream?self.stream.token:self.url.path;
     const char *cmd[]={"loadfile",path.UTF8String,"replace",NULL};
     if (mpv_command_async(_mpv,0,cmd)<0) [self failure:@"无法载入文件。"];
@@ -204,7 +151,7 @@ static NSString *kpTime(double seconds) {
         if (ev->event_id==MPV_EVENT_NONE) break;
         if (ev->event_id==MPV_EVENT_FILE_LOADED) {
             self.loaded=YES; self.toast.hidden=YES; self.lastTouch=now;
-            [self menus]; [self subtitles];
+            [self updateState]; [self menus]; [self subtitles];
         }
         if (ev->event_id==MPV_EVENT_END_FILE && ((mpv_event_end_file *)ev->data)->reason==MPV_END_FILE_REASON_ERROR)
             [self failure:self.stream.problem?:@"播放失败，请检查媒体编码、网络和缓存是否完整。"];
@@ -212,34 +159,46 @@ static NSString *kpTime(double seconds) {
         mpv_event_property *p=ev->data;
         if (!p || !p->data || p->format==MPV_FORMAT_NONE) continue;
         if (ev->reply_userdata==1 && isfinite(*(double *)p->data)) self.position=*(double *)p->data;
-        if (ev->reply_userdata==2 && isfinite(*(double *)p->data)) self.duration=*(double *)p->data;
+        if (ev->reply_userdata==2 && isfinite(*(double *)p->data)) { self.duration=*(double *)p->data; [self updateState]; }
         if (ev->reply_userdata==3) {
             self.paused=*(int *)p->data;
-            [self.toggle setImage:[UIImage systemImageNamed:self.paused?@"play.fill":@"pause.fill"] forState:UIControlStateNormal];
-            if (self.paused) [self visible:YES];
+            [self updateState];
+            if (self.paused && !self.locked) { [self visible:YES]; [self record]; }
         }
-        if (ev->reply_userdata==4) self.ended=*(int *)p->data;
+        if (ev->reply_userdata==4) { self.ended=*(int *)p->data; [self updateState]; if (self.ended) [self record]; }
         if (ev->reply_userdata==5 && self.loaded) [self menus];
+        if (ev->reply_userdata==6 && self.loaded && self.retry.hidden) {
+            if (*(int *)p->data) { [self show:@"正在缓冲…"]; self.toastUntil=DBL_MAX; }
+            else if ([self.toast.text isEqual:@"正在缓冲…"]) self.toast.hidden=YES;
+        }
     }
     if (!self.loaded) return;
-    if (!self.paused && !self.swiping && !self.bar.tracking && now-self.lastTouch>4 && !self.controls.hidden) [self visible:NO];
+    if (self.fullscreen && !self.presentedViewController && (self.locked||!self.paused) && !self.swiping && !self.bar.tracking && now-self.lastTouch>4 && !self.controls.hidden) [self visible:NO];
     if (self.ticks++%8==0) [self.stream snapshot];
     if (self.ticks%28==0) [self record];
     if (!self.swiping && !self.bar.tracking) self.bar.now=self.position;
     self.bar.duration=self.duration;
     [self.bar setNeedsDisplay];
-    self.clock.text=[NSString stringWithFormat:@"%@ / %@",kpTime(self.bar.now),kpTime(self.duration)];
-    if (self.stream.persistent) {
-        self.status.text=self.stream.saved==self.stream.total?@"全片已缓存":
-            [NSString stringWithFormat:@"已缓存 %.0f MB",self.stream.saved/1048576.0];
-    } else self.status.text=self.stream?@"在线播放":@"本地播放";
+    [self updateStatus];
 }
 - (void)visible:(BOOL)yes {
-    self.controls.hidden=!yes; self.navigationController.navigationBarHidden=!yes;
+    self.controls.hidden=self.fullscreen && !yes;
+    self.header.hidden=self.locked||self.controls.hidden;
     self.lastTouch=CACurrentMediaTime();
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    return ![touch.view isDescendantOfView:self.controls];
+    if (!self.fullscreen || [touch.view isDescendantOfView:self.controls] ||
+        [touch.view isDescendantOfView:self.header] || [touch.view isKindOfClass:UIControl.class]) return NO;
+    if ([gesture isKindOfClass:UITapGestureRecognizer.class]) return YES;
+    return !self.locked && self.loaded && self.retry.hidden;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if ([gesture isKindOfClass:UIPanGestureRecognizer.class]) {
+        CGPoint velocity=[(UIPanGestureRecognizer *)gesture velocityInView:self.view];
+        return fabs(velocity.x)>fabs(velocity.y) && self.duration>0;
+    }
+    if ([gesture isKindOfClass:UILongPressGestureRecognizer.class]) return !self.paused;
+    return YES;
 }
 - (void)tap { [self visible:self.controls.hidden]; }
 - (void)playPause {
@@ -256,17 +215,27 @@ static NSString *kpTime(double seconds) {
 - (void)nextTen { [self seek:self.position+10]; }
 - (void)backTen { [self seek:self.position-10]; }
 - (void)swipe:(UIPanGestureRecognizer *)pan {
-    if (pan.state==UIGestureRecognizerStateBegan) { self.swipeStart=self.position; self.swiping=YES; [self visible:YES]; }
-    double delta=[pan translationInView:self.view].x/self.view.bounds.size.width*MIN(180,self.duration);
+    if (pan.state==UIGestureRecognizerStateBegan) {
+        self.swipeStart=self.position; self.swiping=YES; [self visible:NO]; self.gestureLabel.hidden=NO;
+    }
+    double delta=[pan translationInView:self.view].x/self.view.bounds.size.width*MIN(120,self.duration);
     self.bar.now=MIN(self.duration,MAX(0,self.swipeStart+delta));
+    self.gestureLabel.text=[NSString stringWithFormat:@"%@/%@",kpTime(self.bar.now),kpTime(self.duration)];
     if (pan.state>=UIGestureRecognizerStateEnded) {
         if (pan.state==UIGestureRecognizerStateEnded) [self slide];
-        self.swiping=NO;
+        self.swiping=NO; self.gestureLabel.hidden=YES;
     }
 }
 - (void)hold:(UILongPressGestureRecognizer *)g {
-    if (g.state==UIGestureRecognizerStateBegan) { [self set:"speed" value:@"2"]; [self show:@"临时 2×"]; }
-    if (g.state>=UIGestureRecognizerStateEnded) { [self set:"speed" value:[@(self.rate) stringValue]]; self.toast.hidden=YES; }
+    if (g.state==UIGestureRecognizerStateBegan) {
+        self.boosting=YES; [self set:"speed" value:@"2"]; [self visible:NO];
+        self.gestureLabel.text=@"2X"; self.gestureLabel.hidden=NO;
+    }
+    if (g.state>=UIGestureRecognizerStateEnded) [self resetGesture];
+}
+- (void)resetGesture {
+    if (self.boosting) [self set:"speed" value:[@(self.rate) stringValue]];
+    self.boosting=NO; self.swiping=NO; self.gestureLabel.hidden=YES;
 }
 - (void)subtitles {
     Source *source=self.stream;
@@ -327,7 +296,9 @@ static NSString *kpTime(double seconds) {
         a.state=self.rate==r.doubleValue?UIMenuElementStateOn:UIMenuElementStateOff; [rates addObject:a];
     }
     self.speed.menu=[UIMenu menuWithChildren:rates];
-    [self.speed setTitle:[NSString stringWithFormat:@"%g×",self.rate] forState:UIControlStateNormal];
+    [self.view setNeedsLayout];
+    NSMutableArray *sounds=[NSMutableArray array];
+    [sounds addObject:[UIAction actionWithTitle:@"关闭音轨" image:nil identifier:nil handler:^(UIAction *action){ [weak set:"aid" value:@"no"]; }]];
     NSMutableArray *tracks=[NSMutableArray array];
     [tracks addObject:[UIAction actionWithTitle:@"关闭字幕" image:nil identifier:nil handler:^(UIAction *action){ [weak set:"sid" value:@"no"]; }]];
     [tracks addObject:[UIAction actionWithTitle:@"导入字幕…" image:nil identifier:nil handler:^(UIAction *action) {
@@ -344,39 +315,53 @@ static NSString *kpTime(double seconds) {
             NSString *trackID=[self property:[base stringByAppendingString:@"id"]];
             NSString *title=[NSString stringWithFormat:@"%@ %@ · %@ %@",audio?@"音轨":@"字幕",trackID,
                              [self property:[base stringByAppendingString:@"lang"]],[self property:[base stringByAppendingString:@"title"]]];
-            [tracks addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
+            [(audio?sounds:tracks) addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
                 [weak set:audio?"aid":"sid" value:trackID];
             }]];
         }
-        NSString *hw=[self property:@"hwdec-current"];
-        [tracks addObject:[UIAction actionWithTitle:[hw hasPrefix:@"videotoolbox"]?@"切换到软解":@"尝试硬解" image:nil identifier:nil handler:^(UIAction *a) {
-            [weak set:"hwdec" value:[hw hasPrefix:@"videotoolbox"]?@"no":@"videotoolbox"];
-        }]];
     }
-    self.tracks.menu=[UIMenu menuWithTitle:@"字幕与音轨" children:tracks];
-    NSMutableArray *episodes=[NSMutableArray array];
-    for (NSURL *url in self.stream.siblings) if (kpMedia(url)) {
-        UIAction *a=[UIAction actionWithTitle:url.lastPathComponent image:nil identifier:nil handler:^(UIAction *action) { [weak switchTo:url]; }];
-        if ([url isEqual:self.url]) a.state=UIMenuElementStateOn;
-        [episodes addObject:a];
-    }
-    self.episodes.menu=[UIMenu menuWithTitle:@"同目录选集" children:episodes];
+    self.audio.menu=[UIMenu menuWithTitle:@"音轨" children:sounds];
+    self.tracks.menu=[UIMenu menuWithTitle:@"字幕" children:tracks];
+}
+- (void)showEpisodes {
+    if (!self.stream && !self.demo) return;
+    __weak Watch *weak=self;
+    Episodes *vc=[Episodes new]; vc.current=self.url;
+    vc.modalPresentationStyle=UIModalPresentationOverFullScreen;
+    vc.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+    vc.choose=^(NSURL *url){ if (![weak.url isEqual:url]) [weak restart:url]; };
+    __weak Episodes *dialog=vc;
+    vc.refresh=^{
+        Source *s=weak.stream;
+        Directory *request=[Directory new]; __weak Directory *ref=request;
+        [request load:weak.url.URLByDeletingLastPathComponent auth:s.auth done:^(NSArray *files,NSString *err) {
+            if (err) { dialog.failed=YES; [dialog.view setNeedsLayout]; return; }
+            s.siblings=files; weak.sizes=ref.sizes; [dialog populate:files];
+        }];
+    };
+    [self presentViewController:vc animated:YES completion:nil];
+    if (self.demo) [vc populate:self.demoFiles];
+    else if (self.stream.siblings) [vc populate:self.stream.siblings];
+    else vc.refresh();
 }
 - (void)record {
-    if (!self.libraryID || self.position<2 || self.duration<=0) return;
-    if (self.ended || self.position>=self.duration-2) [defaults() removeObjectForKey:@"resume"];
-    else [defaults() setObject:@{@"url":self.url.absoluteString,@"key":self.libraryID,@"seconds":@(self.position),@"total":@(self.duration)} forKey:@"resume"];
+    if (!self.libraryID || !self.loaded || self.duration<=0 || (self.position<=0 && !self.ended)) return;
+    saveRecord(self.libraryID,self.url,self.position,self.duration,self.ended);
 }
-- (void)background:(NSNotification *)n { [self set:"pause" value:@"yes"]; [self set:"vid" value:@"no"]; [self record]; }
+- (void)background:(NSNotification *)n { [self resetGesture]; [self set:"pause" value:@"yes"]; [self set:"vid" value:@"no"]; [self record]; }
 - (void)foreground:(NSNotification *)n { [self set:"vid" value:@"auto"]; }
 - (void)interruption:(NSNotification *)n {
     if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan) [self set:"pause" value:@"yes"];
 }
-- (void)switchTo:(NSURL *)url {
-    if ([url isEqual:self.url]) return;
+- (void)restart:(NSURL *)url {
+    if (!url || self.closed) return;
     Watch *next=[Watch new]; next.url=url; next.libraryID=self.libraryID;
-    Source *s=[Source new]; s.url=url; s.root=self.stream.root; s.auth=self.stream.auth;
-    s.libraryID=self.libraryID; s.siblings=self.stream.siblings; next.stream=s;
+    next.fullscreen=self.fullscreen; next.originalOrientation=self.originalOrientation;
+    next.sizes=self.sizes; next.serverName=self.serverName; next.demo=self.demo; next.demoFiles=self.demoFiles;
+    if (self.stream) {
+        Source *s=[Source new]; s.url=url; s.root=self.stream.root; s.auth=self.stream.auth;
+        s.libraryID=self.libraryID; s.siblings=self.stream.siblings; next.stream=s;
+    }
     [self stop]; [self.navigationController setViewControllers:@[next] animated:NO];
 }
 - (void)stop {

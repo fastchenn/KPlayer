@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 sdk="$PWD/sdk/iPhoneOS16.5.sdk"
-if ! command -v lld-18 || ! command -v convert; then
+if ! command -v lld-18 || ! command -v convert || ! command -v rsvg-convert; then
     sudo apt-get update -qq
-    sudo apt-get install -y --no-install-recommends lld-18 imagemagick
+    sudo apt-get install -y --no-install-recommends lld-18 imagemagick librsvg2-bin
 fi
 python3 ios/Portable/frameworks.py
 app=ios/build/Payload/KPlayer.app
@@ -21,7 +21,8 @@ icon="$(find app/src/main/res -iname 'launcher_portrait.*' -print -quit)"
 for spec in 120:60@2x 180:60@3x 76:76 152:76@2x 167:83.5@2x; do
     convert "$icon" -resize "${spec%:*}x${spec%:*}^" -gravity center -extent "${spec%:*}x${spec%:*}" -background '#101715' -alpha remove -alpha off "$app/Icon${spec#*:}.png"
 done
+bash ios/Portable/icons.sh "$app"
 file "$app/KPlayer"
 cd ios/build
 python3 ../Portable/verify.py
-shasum -a 256 KPlayer-iOS-0.2.0-preview.ipa | tee SHA256SUMS.txt
+shasum -a 256 KPlayer-iOS-0.3.0-preview.ipa | tee SHA256SUMS.txt

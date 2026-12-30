@@ -99,7 +99,7 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 @property(nonatomic,strong) NSMutableIndexSet *required;
 @property(nonatomic) BOOL persistent,offline;
 @property(atomic,strong) NSArray<NSArray<NSNumber *> *> *bars;
-@property(atomic) long long saved;
+@property(atomic) long long saved,received;
 @property(atomic) BOOL updating;
 @property(nonatomic,strong) NSArray<NSURL *> *siblings;
 @property(nonatomic,strong) NSString *token;
@@ -125,6 +125,7 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     Fetch *op=[Fetch new];
     @synchronized(self.requests) { if (self.stopped) return nil; [self.requests addObject:op]; }
     [op fetch:url root:self.root auth:self.auth offset:pos bytes:n];
+    @synchronized(self.requests) { self.received+=op.body.length; }
     @synchronized(self.requests) { [self.requests removeObject:op]; }
     return op;
 }

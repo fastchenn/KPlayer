@@ -48,6 +48,8 @@ static NSMutableURLRequest *requestFor(NSURL *url, NSString *auth) {
 @property(nonatomic,copy) NSString *href;
 @property(nonatomic) BOOL multi, folder, reading;
 @property(nonatomic,strong) NSMutableSet<NSURL *> *items;
+@property(nonatomic,strong) NSMutableDictionary<NSURL *,NSNumber *> *sizes;
+@property(nonatomic,strong) NSNumber *entrySize;
 @property(nonatomic,copy) void (^completion)(NSArray *,NSString *);
 @property(nonatomic,copy) NSString *failure;
 @end
@@ -55,12 +57,12 @@ static NSMutableURLRequest *requestFor(NSURL *url, NSString *auth) {
 @implementation Directory
 - (void)load:(NSURL *)url auth:(NSString *)auth done:(void (^)(NSArray *,NSString *))done {
     self.base=url; self.completion=done;
-    self.items=[NSMutableSet set]; self.xml=[NSMutableData data];
+    self.sizes=[NSMutableDictionary dictionary]; self.items=[NSMutableSet set]; self.xml=[NSMutableData data];
     NSMutableURLRequest *req=requestFor(url,auth);
     req.HTTPMethod=@"PROPFIND";
     [req setValue:@"1" forHTTPHeaderField:@"Depth"];
     [req setValue:@"application/xml; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
-    req.HTTPBody=[@"<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>" dataUsingEncoding:NSUTF8StringEncoding];
+    req.HTTPBody=[@"<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>" dataUsingEncoding:NSUTF8StringEncoding];
     NSURLSession *s=[NSURLSession sessionWithConfiguration:config() delegate:self delegateQueue:NSOperationQueue.mainQueue];
     [[s dataTaskWithRequest:req] resume];
     [s finishTasksAndInvalidate];
@@ -91,13 +93,17 @@ static NSMutableURLRequest *requestFor(NSURL *url, NSString *auth) {
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)tag namespaceURI:(NSString *)ns qualifiedName:(NSString *)q attributes:(NSDictionary *)attrs {
     self.value=[NSMutableString string];
     if ([tag isEqual:@"multistatus"]) self.multi=YES;
-    if ([tag isEqual:@"response"]) { self.href=nil; self.folder=NO; self.reading=YES; }
+    if ([tag isEqual:@"response"]) { self.href=nil; self.entrySize=nil; self.folder=NO; self.reading=YES; }
     if ([tag isEqual:@"collection"]) self.folder=YES;
 }
 - (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)string { [self.value appendString:string]; }
 - (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)tag namespaceURI:(NSString *)ns qualifiedName:(NSString *)q {
     if (!self.reading) return;
     if ([tag isEqual:@"href"] && !self.href) self.href=[self.value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([tag isEqual:@"getcontentlength"] && self.value.length) {
+        NSScanner *scanner=[NSScanner scannerWithString:self.value]; long long value=0;
+        if ([scanner scanLongLong:&value] && value>=0) self.entrySize=@(value);
+    }
     if (![tag isEqual:@"response"]) return;
     self.reading=NO;
     if (!self.href.length) return;
@@ -106,6 +112,7 @@ static NSMutableURLRequest *requestFor(NSURL *url, NSString *auth) {
         [u.path isEqual:self.base.path]) return;
     if (self.folder && !u.hasDirectoryPath) u=[u URLByAppendingPathComponent:@"" isDirectory:YES];
     [self.items addObject:u];
+    if (!self.folder && self.entrySize) self.sizes[u]=self.entrySize;
 }
 @end
 
