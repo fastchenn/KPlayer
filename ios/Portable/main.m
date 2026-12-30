@@ -28,66 +28,7 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
     return SecItemAdd((__bridge CFDictionaryRef)q,NULL)==errSecSuccess;
 }
 
-@interface Watch : UIViewController
-@property(nonatomic,strong) NSURL *url;
-@property(nonatomic,strong) MediaStream *stream;
-@property(nonatomic,strong) AVPlayer *player;
-@property(nonatomic,strong) id timer;
-@property(nonatomic,copy) NSString *libraryID;
-@property(nonatomic) BOOL scoped;
-@end
-@implementation Watch
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title=self.url.lastPathComponent;
-    self.view.backgroundColor=UIColor.blackColor;
-    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
-    if (!self.stream) self.scoped=[self.url startAccessingSecurityScopedResource];
-    AVPlayerItem *item=self.stream ? [self.stream item]:[AVPlayerItem playerItemWithURL:self.url];
-    AVPlayerViewController *vc=[AVPlayerViewController new];
-    self.player=[AVPlayer playerWithPlayerItem:item];
-    vc.player=self.player; vc.allowsPictureInPicturePlayback=NO;
-    [self addChildViewController:vc]; [self.view addSubview:vc.view]; [vc didMoveToParentViewController:self];
-    vc.view.translatesAutoresizingMaskIntoConstraints=NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [vc.view.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [vc.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [vc.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [vc.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]]];
-    [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:NULL];
-    [AVAudioSession.sharedInstance setActive:YES error:NULL];
-    NSDictionary *last=[defaults() dictionaryForKey:@"resume"];
-    if (self.libraryID && [last[@"key"] isEqual:self.libraryID] && [last[@"url"] isEqual:self.url.absoluteString])
-        [self.player seekToTime:CMTimeMakeWithSeconds([last[@"seconds"] doubleValue],600)];
-    __weak typeof(self) weakSelf=self;
-    self.timer=[self.player addPeriodicTimeObserverForInterval:CMTimeMake(5,1) queue:dispatch_get_main_queue() usingBlock:^(CMTime t) { [weakSelf record]; }];
-    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:NULL];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
-    [self.player play];
-}
-- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)o change:(NSDictionary *)change context:(void *)ctx {
-    if (self.player.currentItem.status==AVPlayerItemStatusFailed) dispatch_async(dispatch_get_main_queue(),^{
-        if (self.view.window && !self.presentedViewController) notice(self,@"无法播放。请检查网络、媒体编码，以及 WebDAV 是否支持分段读取。");
-    });
-}
-- (void)background:(NSNotification *)n { [self.player pause]; [self record]; }
-- (void)record {
-    if (!self.libraryID) return;
-    double t=CMTimeGetSeconds(self.player.currentTime), total=CMTimeGetSeconds(self.player.currentItem.duration);
-    if (!isfinite(t) || !isfinite(total) || total<=0 || t<2) return;
-    if (t>=total-2) [defaults() removeObjectForKey:@"resume"];
-    else [defaults() setObject:@{@"url":self.url.absoluteString,@"key":self.libraryID,@"seconds":@(t),@"total":@(total)} forKey:@"resume"];
-}
-- (void)close {
-    [self.player pause]; [self record];
-    [self.player.currentItem removeObserver:self forKeyPath:@"status"];
-    [self.player removeTimeObserver:self.timer]; self.timer=nil;
-    [self.player replaceCurrentItemWithPlayerItem:nil]; [self.stream stop];
-    if (self.scoped) [self.url stopAccessingSecurityScopedResource];
-    [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-@end
+#import "Watch.h"
 
 @interface LibraryView : UITableViewController <UIDocumentPickerDelegate,UISearchResultsUpdating>
 @property(nonatomic,strong) NSURL *root,*folder;
@@ -116,8 +57,43 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
         if (!self.all) [self reload];
     } else {
         self.title=@"K Player";
+        self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"internaldrive"] menu:[self cacheMenu]];
         self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addLibrary)];
     }
+}
+- (UIMenu *)cacheMenu {
+    __weak LibraryView *weak=self;
+    NSMutableArray *items=[NSMutableArray array];
+    BOOL off=[defaults() boolForKey:@"noCache"];
+    [items addObject:[UIAction actionWithTitle:off?@"开启缓存":@"暂停缓存" image:nil identifier:nil handler:^(UIAction *a) {
+        [defaults() setBool:!off forKey:@"noCache"]; weak.navigationItem.leftBarButtonItem.menu=[weak cacheMenu];
+    }]];
+    for (NSString *key in @[@"capacity",@"window"]) {
+        BOOL total=[key isEqual:@"capacity"]; NSMutableArray *choices=[NSMutableArray array];
+        for (NSNumber *n in (total?@[@1,@2,@5,@10,@20]:@[@1,@2,@5,@0])) {
+            NSString *title=n.integerValue?[NSString stringWithFormat:@"%@ GB",n]:@"不限（受总容量限制）";
+            UIAction *a=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
+                [defaults() setInteger:n.integerValue forKey:key];
+                weak.navigationItem.leftBarButtonItem.menu=[weak cacheMenu];
+            }];
+            if (n.longLongValue*KPG==(total?kpQuota():kpWindow())) a.state=UIMenuElementStateOn;
+            [choices addObject:a];
+        }
+        [items addObject:[UIMenu menuWithTitle:total?@"缓存容量":@"预缓存大小" children:choices]];
+    }
+    UIAction *clear=[UIAction actionWithTitle:@"清空播放缓存…" image:nil identifier:nil handler:^(UIAction *a) {
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清空播放缓存？" message:@"保留连接和观看记录。已缓存的媒体和外挂字幕需要重新下载。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *button) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                [[BlockStore shared] clearPrefix:kpRoot()];
+                dispatch_async(dispatch_get_main_queue(),^{ notice(weak,@"缓存已清空。"); });
+            });
+        }]];
+        [weak presentViewController:alert animated:YES completion:nil];
+    }];
+    clear.attributes=UIMenuElementAttributesDestructive; [items addObject:clear];
+    return [UIMenu menuWithTitle:@"播放缓存" children:items];
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -153,7 +129,7 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
     return s==0?@"媒体库":s==1?(self.recent ? @"继续观看":nil):@"我的连接";
 }
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
-    return !self.folder && s==2 ? @"K Player  ·  iOS 预览版 0.1.0\n支持系统可解码的 MP4、M4V、MOV 和常见音频。左滑可移除连接或记录。":nil;
+    return !self.folder && s==2 ? @"K Player  ·  iOS 预览版 0.2.0\nlibmpv · MKV / MP4 · 外挂字幕\n左上角可调整缓存，左滑可移除连接或记录。":nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell=[tv dequeueReusableCellWithIdentifier:@"item"];
@@ -189,6 +165,7 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
     if (ip.section==2) {
         NSMutableArray *a=self.libraries.mutableCopy; NSString *key=a[ip.row][@"key"];
         SecItemDelete((__bridge CFDictionaryRef)vault(key));
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ [[BlockStore shared] clearPrefix:[kpRoot() stringByAppendingPathComponent:key]]; });
         if ([self.recent[@"key"] isEqual:key]) [defaults() removeObjectForKey:@"resume"];
         [a removeObjectAtIndex:ip.row]; [defaults() setObject:a forKey:@"servers"];
     } else [defaults() removeObjectForKey:@"resume"];
@@ -201,12 +178,10 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
         next.root=root; next.folder=url; next.key=key; next.auth=auth; next.all=files; next.shown=files;
         [self.navigationController pushViewController:next animated:YES]; return;
     }
-    if (![@[@"mp4",@"mov",@"m4v",@"mp3",@"m4a",@"aac",@"aif",@"aiff",@"wav",@"flac",@"caf"] containsObject:url.pathExtension.lowercaseString]) {
-        notice(self,@"此预览版暂不支持该格式，请使用 MP4、M4V、MOV 或常见音频。"); return;
-    }
+    if (!kpMedia(url)) { notice(self,@"请从播放器的字幕菜单导入字幕，或选择媒体文件。"); return; }
     Watch *watch=[Watch new]; watch.url=url; watch.libraryID=key;
     if (root) {
-        MediaStream *source=[MediaStream new]; source.root=root; source.url=url; source.auth=auth; watch.stream=source;
+        Source *source=[Source new]; source.siblings=self.all; source.libraryID=key; source.root=root; source.url=url; source.auth=auth; watch.stream=source;
     }
     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:watch];
     nav.modalPresentationStyle=UIModalPresentationFullScreen;
@@ -218,7 +193,7 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
     if (self.folder) { [self open:self.shown[ip.row] root:self.root key:self.key auth:self.auth files:nil]; return; }
     if (ip.section==0) {
         if (ip.row==0) { [self addLibrary]; return; }
-        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie,UTTypeAudio] asCopy:NO];
+        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
         picker.delegate=self; [self presentViewController:picker animated:YES completion:nil]; return;
     }
     NSDictionary *d=nil;

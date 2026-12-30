@@ -6,7 +6,7 @@ from pathlib import Path
 app = Path("Payload/KPlayer.app")
 info = plistlib.loads(Path("../Info.plist").read_bytes())
 info.update(CFBundleSupportedPlatforms=["iPhoneOS"], DTPlatformName="iphoneos",
-            DTSDKName="iphoneos16.5", CFBundleVersion="2")
+            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.2.0", CFBundleVersion="3")
 (app / "Info.plist").write_bytes(plistlib.dumps(info))
 binary = (app / info["CFBundleExecutable"]).read_bytes()
 magic, cpu, subtype, kind, count, size = struct.unpack_from("<6I", binary)
@@ -26,7 +26,7 @@ for _ in range(count):
     pos += length
 assert pos == 32 + size and 0x32 in commands and 0x80000028 in commands and 0x1d not in commands
 assert (app / "Icon60@3x.png").exists()
-ipa = "KPlayer-iOS-0.1.0-preview.ipa"
+ipa = "KPlayer-iOS-0.2.0-preview.ipa"
 with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
     for p in sorted(app.iterdir()):
         z.write(p)

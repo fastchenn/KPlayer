@@ -24,4 +24,4 @@ done
 file "$app/KPlayer"
 cd ios/build
 python3 ../Portable/verify.py
-shasum -a 256 KPlayer-iOS-0.1.0-preview.ipa | tee SHA256SUMS.txt
+shasum -a 256 KPlayer-iOS-0.2.0-preview.ipa | tee SHA256SUMS.txt

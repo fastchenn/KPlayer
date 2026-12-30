@@ -109,93 +109,58 @@ static NSMutableURLRequest *requestFor(NSURL *url, NSString *auth) {
 }
 @end
 
-@interface ReadPart : NSObject
-@property(nonatomic,strong) AVAssetResourceLoadingRequest *load;
+// Bounded requests only on worker threads. Each fetch validates the response
+// before accepting its bytes. Never forward WebDAV secrets to redirect hosts.
+@interface Fetch : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic,strong) NSURL *root;
+@property(nonatomic,strong) NSMutableData *body;
+@property(nonatomic,strong) NSString *tag;
+@property(nonatomic) long long offset, total;
+@property(nonatomic) NSUInteger limit;
+@property(nonatomic) BOOL ranged, valid, ok;
+@property(nonatomic,strong) dispatch_semaphore_t signal;
 @property(nonatomic,strong) NSURLSessionDataTask *task;
-@property(nonatomic) long long start, remaining;
+@property(nonatomic) NSInteger code;
 @end
-@implementation ReadPart
-@end
-
-@interface MediaStream : NSObject <AVAssetResourceLoaderDelegate,NSURLSessionDataDelegate>
-@property(nonatomic,strong) NSURL *url,*root;
-@property(nonatomic,copy) NSString *auth;
-@property(nonatomic,strong) NSURLSession *session;
-@property(nonatomic,strong) NSMutableDictionary<NSNumber *,ReadPart *> *active;
-@end
-@implementation MediaStream
-- (AVPlayerItem *)item {
-    self.active=[NSMutableDictionary dictionary];
-    self.session=[NSURLSession sessionWithConfiguration:config() delegate:self delegateQueue:NSOperationQueue.mainQueue];
-    NSString *name=[@"kplayer://stream/video." stringByAppendingString:self.url.pathExtension.lowercaseString];
-    AVURLAsset *a=[AVURLAsset URLAssetWithURL:[NSURL URLWithString:name] options:nil];
-    [a.resourceLoader setDelegate:self queue:dispatch_get_main_queue()];
-    return [AVPlayerItem playerItemWithAsset:a];
+@implementation Fetch
+- (void)fetch:(NSURL *)url root:(NSURL *)root auth:(NSString *)auth offset:(long long)offset bytes:(NSUInteger)limit {
+    if (!inside(url,root) || NSThread.isMainThread) return;
+    self.root=root; self.limit=limit; self.ranged=offset>=0; self.offset=offset;
+    self.body=[NSMutableData data]; self.signal=dispatch_semaphore_create(0);
+    NSMutableURLRequest *r=requestFor(url,auth);
+    if (self.ranged) [r setValue:[NSString stringWithFormat:@"bytes=%lld-%lld",offset,offset+(long long)limit-1] forHTTPHeaderField:@"Range"];
+    NSURLSession *s=[NSURLSession sessionWithConfiguration:config() delegate:self delegateQueue:nil];
+    self.task=[s dataTaskWithRequest:r]; [self.task resume];
+    dispatch_semaphore_wait(self.signal,DISPATCH_TIME_FOREVER);
+    [s finishTasksAndInvalidate];
 }
-- (void)stop { [self.session invalidateAndCancel]; self.session=nil; [self.active removeAllObjects]; }
-- (BOOL)resourceLoader:(AVAssetResourceLoader *)loader shouldWaitForLoadingOfRequestedResource:(AVAssetResourceLoadingRequest *)load {
-    if (!self.session || !inside(self.url,self.root)) return NO;
-    AVAssetResourceLoadingDataRequest *d=load.dataRequest;
-    long long start=MAX(d.requestedOffset,d.currentOffset);
-    NSString *r=[NSString stringWithFormat:@"bytes=%lld-",start];
-    if (load.contentInformationRequest) r=[r stringByAppendingFormat:@"%lld",start+1];
-    else if (!d.requestsAllDataToEndOfResource) r=[r stringByAppendingFormat:@"%lld",MAX(start,d.requestedOffset+d.requestedLength-1)];
-    NSMutableURLRequest *req=requestFor(self.url,self.auth);
-    [req setValue:r forHTTPHeaderField:@"Range"];
-    ReadPart *p=[ReadPart new]; p.load=load; p.start=start;
-    p.task=[self.session dataTaskWithRequest:req];
-    self.active[@(p.task.taskIdentifier)]=p;
-    [p.task resume]; return YES;
-}
-- (void)resourceLoader:(AVAssetResourceLoader *)loader didCancelLoadingRequest:(AVAssetResourceLoadingRequest *)load {
-    for (ReadPart *p in self.active.allValues) if (p.load==load) {
-        [self.active removeObjectForKey:@(p.task.taskIdentifier)]; [p.task cancel];
-    }
-}
-- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t willPerformHTTPRedirection:(NSHTTPURLResponse *)reply newRequest:(NSURLRequest *)req completionHandler:(void (^)(NSURLRequest *))done {
+- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)http newRequest:(NSURLRequest *)req completionHandler:(void (^)(NSURLRequest *))done {
     BOOL same=inside(req.URL,self.root);
     if ((!same && ![req.URL.scheme.lowercaseString isEqual:@"https"]) || req.URL.user || req.URL.password) { done(nil); return; }
-    NSMutableURLRequest *r=requestFor(req.URL,same && inside(t.currentRequest.URL,self.root) ? [t.currentRequest valueForHTTPHeaderField:@"Authorization"] : nil);
-    [r setValue:[t.originalRequest valueForHTTPHeaderField:@"Range"] forHTTPHeaderField:@"Range"];
+    NSMutableURLRequest *r=requestFor(req.URL,same && inside(task.currentRequest.URL,self.root)?[task.currentRequest valueForHTTPHeaderField:@"Authorization"]:nil);
+    [r setValue:[task.originalRequest valueForHTTPHeaderField:@"Range"] forHTTPHeaderField:@"Range"];
     done(r);
 }
-- (void)finish:(NSURLSessionTask *)t error:(NSError *)error {
-    ReadPart *p=self.active[@(t.taskIdentifier)];
-    if (!p) return;
-    [self.active removeObjectForKey:@(t.taskIdentifier)]; [t cancel];
-    if (!p.load.isCancelled) {
-        if (error) [p.load finishLoadingWithError:error]; else [p.load finishLoading];
-    }
-}
 - (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)t didReceiveResponse:(NSURLResponse *)resp completionHandler:(void (^)(NSURLSessionResponseDisposition))done {
-    ReadPart *p=self.active[@(t.taskIdentifier)];
     NSHTTPURLResponse *http=(NSHTTPURLResponse *)resp;
-    NSString *header=[http valueForHTTPHeaderField:@"Content-Range"];
-    long long a=0,b=0,n=0;
-    if (!p || http.statusCode!=206 || !header || sscanf(header.UTF8String,"bytes %lld-%lld/%lld",&a,&b,&n)!=3 || a!=p.start || b<a || b>=n) {
-        done(NSURLSessionResponseCancel);
-        [self finish:t error:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadServerResponse userInfo:nil]]; return;
-    }
-    AVAssetResourceLoadingContentInformationRequest *i=p.load.contentInformationRequest;
-    if (i) {
-        i.contentType=[UTType typeWithFilenameExtension:self.url.pathExtension].identifier;
-        i.contentLength=n; i.byteRangeAccessSupported=YES;
-        done(NSURLSessionResponseCancel); [self finish:t error:nil]; return;
-    }
-    AVAssetResourceLoadingDataRequest *d=p.load.dataRequest;
-    p.remaining=(d.requestsAllDataToEndOfResource ? n:MIN(n,d.requestedOffset+d.requestedLength))-p.start;
-    done(NSURLSessionResponseAllow);
+    self.code=http.statusCode;
+    self.tag=[http valueForHTTPHeaderField:@"ETag"] ?: [http valueForHTTPHeaderField:@"Last-Modified"];
+    if (self.ranged) {
+        long long a,b,n;
+        NSString *h=[http valueForHTTPHeaderField:@"Content-Range"];
+        if (self.code==206 && h && sscanf(h.UTF8String,"bytes %lld-%lld/%lld",&a,&b,&n)==3 &&
+            a==self.offset && b>=a && n>b && n<(1LL<<43) && b-a+1==MIN((long long)self.limit,n-a)) {
+            self.total=n; self.limit=(NSUInteger)(b-a+1); self.valid=YES;
+        }
+    } else self.valid=self.code==200 && resp.expectedContentLength<=(long long)self.limit;
+    done(self.valid?NSURLSessionResponseAllow:NSURLSessionResponseCancel);
 }
 - (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)t didReceiveData:(NSData *)data {
-    ReadPart *p=self.active[@(t.taskIdentifier)];
-    if (p.remaining<=0) return;
-    NSUInteger length=MIN(data.length,(NSUInteger)p.remaining);
-    [p.load.dataRequest respondWithData:length==data.length ? data:[data subdataWithRange:NSMakeRange(0,length)]];
-    p.remaining-=length;
-    if (!p.remaining) [self finish:t error:nil];
+    if (self.body.length+data.length>self.limit) { self.valid=NO; [t cancel]; return; }
+    [self.body appendData:data];
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)error {
-    if (!error && self.active[@(t.taskIdentifier)].remaining) error=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
-    [self finish:t error:error];
+    self.ok=self.valid && !error && self.body.length>0 && (!self.ranged || self.body.length==self.limit);
+    dispatch_semaphore_signal(self.signal);
 }
 @end
