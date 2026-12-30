@@ -30,3 +30,13 @@ jobs:
           path: ios/build/native/*.zip
           key: mpvkit-1-${{ hashFiles('ios/Portable/frameworks.lock') }}
       - run: bash ios/Portable/build.sh
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libavformat-dev
+          bash ios/Portable/test.sh
