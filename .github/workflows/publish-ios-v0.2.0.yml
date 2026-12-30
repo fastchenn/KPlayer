@@ -1,0 +1,68 @@
+name: Publish K Player iOS 0.2.0 preview
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths: ['.github/workflows/publish-ios-v0.2.0.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-kplayer-ios-v0-2-0
+jobs:
+  publish:
+    if: github.repository == 'fastchenn/KPlayer' && github.actor == 'fastchenn' && github.event.head_commit.message == 'Publish the verified iOS 0.2.0 preview without changing Android Latest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: fastchenn/KPlayer
+      TAG: ios-v0.2.0
+      SOURCE: d73d82fce21a2ca46938c5613133278d42e43ef8
+      IPA: KPlayer-iOS-0.2.0-preview.ipa
+      SHA: 73aff4d805c971af49286318d17429f0eda3fef1044d3bdaca373b3d03d0b0cb
+    steps:
+      - name: Check tag, release and build provenance
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v0.4.2
+          gh api "$api/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)'
+          gh api "$api/releases?per_page=100" | jq -e --arg t "$TAG" 'all(.[]; .tag_name != $t)'
+          gh api "$api/actions/runs/52655899170" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success" and .head_branch=="ios/unsigned-preview"'
+          gh api "$api/actions/runs/52655899170/artifacts" | jq -e 'any(.artifacts[]; .id==18199979759 and (.expired|not))'
+          gh api "$api/actions/artifacts/18199979759/zip" > build.zip
+          echo '5ab7afb5992af4336bc52a9ee4d398d5776ad2e9e5ec120422ad0e5bbce25522  build.zip' | sha256sum -c -
+          unzip -p build.zip "$IPA" > "$IPA"
+          printf '%s  %s\n' "$SHA" "$IPA" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -t "$IPA"
+      - name: Stage both verified assets and publish as a non-latest prerelease
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          cat > notes.md <<'NOTES'
+          ## iOS 预发布版
+
+          支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。下载 **KPlayer-iOS-0.2.0-preview.ipa** 后请自行签名安装。校验文件对应未签名原包。
+
+          - 使用 libmpv 播放 MKV、MP4 等媒体，支持音轨切换、倍速、横滑定位和同目录选集。
+          - WebDAV 目录自动匹配 SRT、ASS、SSA、VTT 外挂字幕，也可从「文件」手动导入。
+          - 已保存的 WebDAV 连接支持分块磁盘缓存、预缓存窗口和缓存白条。默认总容量 5 GiB。部分缓存无法保证全片离线播放。
+
+          **验证范围**
+
+          已检查 ARM64 安装包结构、签名状态和完整性。Linux 上的 libmpv 测试覆盖 8 种视频与字幕组合、24 次跳转，以及 MP4 和 MKV 缓存区间。尚未完成 iPhone 或 iPad 真机验证，硬解、音画同步及断网续播仍需实测。
+
+          [构建与测试](https://github.com/fastchenn/KPlayer/actions/runs/52655899170) · [iOS 使用说明](https://github.com/fastchenn/KPlayer/blob/ios/unsigned-preview/ios/README.md) · [Android 正式版](https://github.com/fastchenn/KPlayer/releases/tag/v0.4.2)
+          NOTES
+          id=$(gh api "$api/releases" -X POST -f tag_name="$TAG" -f target_commitish="$SOURCE" -f name="K Player iOS 0.2.0" -F draft=true -F prerelease=true -f make_latest=false -f body="$(cat notes.md)" --jq '.id')
+          echo "Draft ID: $id"
+          gh release upload "$TAG" "$IPA" SHA256SUMS.txt --repo "$GH_REPO"
+          gh api "$api/releases/$id" | jq -e --arg sha "$SHA" --arg name "$IPA" --arg source "$SOURCE" '.draft and .prerelease and .target_commitish==$source and (.assets|length)==2 and any(.assets[]; .name==$name and .digest==("sha256:"+$sha) and .state=="uploaded") and any(.assets[]; .name=="SHA256SUMS.txt" and .state=="uploaded")'
+          gh api "$api/releases/$id" -X PATCH -F draft=false -F prerelease=true -f make_latest=false --jq '.html_url'
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = v0.4.2
+          test "$(gh api "$api/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          mkdir verify
+          gh release download "$TAG" --repo "$GH_REPO" --dir verify
+          cd verify
+          cmp ../SHA256SUMS.txt SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
