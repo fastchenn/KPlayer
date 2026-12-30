@@ -2,9 +2,9 @@
 
 当前真机版本使用 UIKit 和 libmpv，源码在 [Portable/](Portable/)。目标为 iOS / iPadOS 16.0 及以上的 ARM64 设备。包名为 `dev.davplayer.ios`，构建号为 3。
 
-[下载未签名 IPA](https://github.com/fastchenn/KPlayer/actions/runs/52655899170/artifacts/18201696188) · [查看构建和测试](https://github.com/fastchenn/KPlayer/actions/runs/52655899170) · [该包的源码](https://github.com/fastchenn/KPlayer/tree/d73d82fce21a2ca46938c5613133278d42e43ef8/ios/Portable)
+[下载未签名 IPA](https://github.com/fastchenn/KPlayer/releases/download/ios-v0.2.0/KPlayer-iOS-0.2.0-preview.ipa) · [SHA-256 校验文件](https://github.com/fastchenn/KPlayer/releases/download/ios-v0.2.0/SHA256SUMS.txt) · [查看构建和测试](https://github.com/fastchenn/KPlayer/actions/runs/52655899170) · [该包的源码](https://github.com/fastchenn/KPlayer/tree/d73d82fce21a2ca46938c5613133278d42e43ef8/ios/Portable)
 
-GitHub 构建产物保留 30 天。下载原始 IPA 后用自己的 iOS 签名工具签名。覆盖安装 0.1.0 时建议保持签名团队和应用标识一致。此包没有 Apple 证书或描述文件。
+从 [iOS 预发布页](https://github.com/fastchenn/KPlayer/releases/tag/ios-v0.2.0) 下载原始 IPA 后，用自己的 iOS 签名工具签名。覆盖安装 0.1.0 时建议保持签名团队和应用标识一致。此包没有 Apple 证书或描述文件。
 
 ## 怎么试
 
