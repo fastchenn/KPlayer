@@ -57,6 +57,13 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
         [NSFileManager.defaultManager removeItemAtPath:prefix error:NULL];
     }
 }
+- (void)trim {
+    @synchronized(self) {
+        while (self.bytes>kpQuota() && self.oldest.count) {
+            long long before=self.bytes; [self drop:self.oldest.firstObject]; if (before==self.bytes) break;
+        }
+    }
+}
 - (void)touch:(NSString *)p {
     @synchronized(self) {
         if (self.lengths[p]) { [self.oldest removeObject:p]; [self.oldest addObject:p]; }
@@ -85,7 +92,8 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 @property(nonatomic,copy) NSString *auth,*libraryID,*folder,*tag,*problem;
 @property(nonatomic) long long total;
 @property(atomic) BOOL stopped,stale;
-@property(atomic) long long playBlock,revision;
+@property(atomic) long long playBlock;
+@property(nonatomic,strong) NSArray *stripes;
 @property(nonatomic,strong) NSCache *memory;
 @property(nonatomic,strong) NSMutableSet<Fetch *> *requests;
 @property(nonatomic,strong) NSMutableIndexSet *required;
@@ -100,6 +108,9 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
 @implementation Source
 - (instancetype)init {
     if ((self=[super init])) {
+        NSMutableArray *locks=[NSMutableArray array];
+        for (int i=0;i<97;i++) [locks addObject:[NSObject new]];
+        _stripes=locks;
         _memory=[NSCache new]; _memory.totalCostLimit=12*KPB;
         _requests=[NSMutableSet set]; _required=[NSMutableIndexSet indexSet];
         _token=[NSString stringWithFormat:@"kplayer://%@",NSUUID.UUID.UUIDString];
@@ -151,6 +162,12 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     return YES;
 }
 - (NSData *)block:(long long)b {
+    if (b<0) return nil;
+    // Readers for the same block share the completed transfer. A seek to
+    // another block need not wait behind an unrelated prefetch.
+    @synchronized(self.stripes[b%self.stripes.count]) { return [self fetchBlock:b]; }
+}
+- (NSData *)fetchBlock:(long long)b {
     if (self.stopped || self.stale || b<0 || b*KPB>=self.total) return nil;
     NSData *found=[self.memory objectForKey:@(b)];
     if (found) return found;
@@ -177,7 +194,17 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
         if (self.persistent && bytes.length<need && bytes.length>prefix.length) [[BlockStore shared] write:bytes path:part];
         return nil;
     }
-    if (self.persistent && !self.stopped) [[BlockStore shared] write:bytes path:p];
+    if (self.persistent && !self.stopped) {
+        BlockStore *store=[BlockStore shared];
+        if (store.bytes+need>kpQuota()) {
+            @synchronized(self) {
+                [store touch:[self path:0]];
+                if (_timeline.count) for (NSUInteger i=self.required.firstIndex;i!=NSNotFound;i=[self.required indexGreaterThanIndex:i])
+                    [store touch:[self path:i]];
+            }
+        }
+        [store write:bytes path:p];
+    }
     [self.memory setObject:bytes forKey:@(b) cost:bytes.length];
     return bytes;
 }
@@ -190,7 +217,8 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
             if (cursor<start || llabs(start-previous)>2) cursor=start;
             previous=start;
             long long quota=kpQuota()/KPB;
-            long long ahead=kpWindow()?MIN(kpWindow()/KPB,quota):quota;
+            long long available=self.total<=kpQuota()?quota:MAX(1,quota-32);
+            long long ahead=kpWindow()?MIN(kpWindow()/KPB,available):available;
             if (cursor<0) cursor=start;
             if (cursor*KPB>=self.total || cursor>=start+ahead) { [NSThread sleepForTimeInterval:0.5]; continue; }
             if ([self exists:cursor] || [self block:cursor]) cursor++;

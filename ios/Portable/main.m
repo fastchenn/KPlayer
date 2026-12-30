@@ -74,6 +74,7 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
             NSString *title=n.integerValue?[NSString stringWithFormat:@"%@ GB",n]:@"不限（受总容量限制）";
             UIAction *a=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
                 [defaults() setInteger:n.integerValue forKey:key];
+                if (total) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ [[BlockStore shared] trim]; });
                 weak.navigationItem.leftBarButtonItem.menu=[weak cacheMenu];
             }];
             if (n.longLongValue*KPG==(total?kpQuota():kpWindow())) a.state=UIMenuElementStateOn;
