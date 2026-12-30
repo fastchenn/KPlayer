@@ -2,7 +2,9 @@
 
 使用 UIKit 和 libmpv，支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 4。源代码在 [Portable/](Portable/)。
 
-从 [iOS ARM64 portable build](https://github.com/fastchenn/KPlayer/actions/runs/52668436164) 的成功运行中选择 `KPlayer-iOS-0.3.0-preview.ipa`。也可下载附校验文件的 ZIP。原包未签名，需自行签名安装。若要沿用原连接和观看记录，请保持与上次相同的签名团队和应用标识，保留原应用数据。
+[iOS 0.3.0 预发布页](https://github.com/fastchenn/KPlayer/releases/tag/ios-v0.3.0) · [下载未签名 IPA](https://github.com/fastchenn/KPlayer/releases/download/ios-v0.3.0/KPlayer-iOS-0.3.0-preview.ipa) · [SHA256SUMS.txt](https://github.com/fastchenn/KPlayer/releases/download/ios-v0.3.0/SHA256SUMS.txt) · [构建与测试](https://github.com/fastchenn/KPlayer/actions/runs/52668436164)
+
+原包未签名，需自行签名安装。若要沿用原连接和观看记录，请保持与上次相同的签名团队和应用标识，保留原应用数据。
 
 [上一版 0.2.0 预发布页](https://github.com/fastchenn/KPlayer/releases/tag/ios-v0.2.0) · [Android 界面参照](https://github.com/fastchenn/KPlayer/tree/6718b91dca91f8c9316fcacc321089cd0a3eb03c/app/src/main/java/dev/davplayer/app/ui)
 
