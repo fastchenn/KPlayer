@@ -14,9 +14,9 @@
     UIView *knob=tile(track,CGRectZero,nil,12);
     __weak UIButton *weakButton=b;
     void (^draw)(BOOL)=^(BOOL on) {
-        track.backgroundColor=on?mint():rgb(0x25322B); track.layer.borderWidth=on?0:2; track.layer.borderColor=outline().CGColor;
+        track.backgroundColor=on?mint():rgb(0x25322B); track.layer.borderWidth=on?0:2; track.layer.borderColor=kpOutline().CGColor;
         knob.frame=on?box(24,4,24,24):box(8,8,16,16); knob.layer.cornerRadius=on?12:8;
-        knob.backgroundColor=on?rgb(0x10372A):outline(); weakButton.accessibilityValue=on?@"开":@"关";
+        knob.backgroundColor=on?rgb(0x10372A):kpOutline(); weakButton.accessibilityValue=on?@"开":@"关";
     };
     draw(checked);
     [b addAction:[UIAction actionWithHandler:^(UIAction *action) {
@@ -35,7 +35,7 @@
     value.textAlignment=NSTextAlignmentRight; glyph(v,@"unfold_more",20,muted(),w-40,y+22);
     UIButton *button=hit(v,box(0,y,w,64),title,nil); button.accessibilityValue=value.text;
     NSMutableArray *actions=[NSMutableArray array]; __weak Home *weak=self;
-    for (NSNumber *n in total?@[@1,@2,@5,@10,@20]:@[@1,@2,@5,@0]) {
+    for (NSNumber *n in total?@[@1,@2,@5,@10,@20,@50]:@[@1,@2,@5,@0]) {
         UIAction *action=[UIAction actionWithTitle:n.intValue?[NSString stringWithFormat:@"%@ GB",n]:@"无上限" image:nil identifier:nil handler:^(UIAction *a) {
             [defaults() setObject:n forKey:key];
             if (total) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{

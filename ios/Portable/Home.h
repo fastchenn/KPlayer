@@ -40,7 +40,7 @@
     self.tabs.frame=box(CGRectGetMidX(safe)-bw/2,CGRectGetMaxY(safe)-74,bw,64);
     [self displayPage];
 }
-- (void)select:(NSInteger)page {
+- (void)selectPage:(NSInteger)page {
     if (page==self.page) { [self.scroll setContentOffset:CGPointZero animated:YES]; return; }
     [self remember]; self.page=page; [self displayPage];
 }
@@ -64,7 +64,7 @@
         BOOL selected=self.page==i;
         NSString *title=@[@"媒体库",@"最近",@"设置"][i],*icon=@[@"video_library",@"history",@"settings"][i];
         UIColor *c=rgb(selected?0xDCF6EB:0xB9CAC3);
-        UIButton *b=hit(glass,box(5+i*(tw+3),5,tw,54),title,^{ [weak select:i]; });
+        UIButton *b=hit(glass,box(5+i*(tw+3),5,tw,54),title,^{ [weak selectPage:i]; });
         if (selected) {
             b.layer.cornerRadius=27; b.accessibilityTraits|=UIAccessibilityTraitSelected;
             gradient(b,@[(id)[mint() colorWithAlphaComponent:.23].CGColor,(id)[mint() colorWithAlphaComponent:.06].CGColor],NO);
@@ -128,7 +128,7 @@
     CGFloat y=CGRectGetMaxY(d.frame)+28;
     UIButton *add=textButton(hero,box(24,y,130,40),@"添加连接",YES,^{ [weak editor:nil copyMode:NO]; });
     [add setImage:md(@"add",18) forState:UIControlStateNormal]; add.tintColor=rgb(0x153C2D);
-    add.titleLabel.font=font(14,UIFontWeightSemibold); add.titleEdgeInsets=UIEdgeInsetsMake(0,6,0,0);
+    add.titleLabel.font=font(14,UIFontWeightSemibold); [add setTitle:@" 添加连接" forState:UIControlStateNormal];
     y+=68; hero.frame=box(20,0,w,y);
     gradient(hero,@[(id)rgb(0x27483B).CGColor,(id)rgb(0x1A3028).CGColor],YES);
     NSArray *list=servers(); y+=12;

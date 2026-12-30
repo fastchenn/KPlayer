@@ -1,4 +1,5 @@
 #import "Cache.h"
+#import "Geometry.h"
 #import <QuartzCore/CAMetalLayer.h>
 
 static BOOL kpMedia(NSURL *url) {
@@ -28,7 +29,7 @@ static NSString *kpTime(double seconds) {
 @implementation WhiteBar
 - (void)drawRect:(CGRect)rect {
     CGFloat w=self.bounds.size.width-4,y=self.bounds.size.height/2;
-    [outline() setFill]; [[UIBezierPath bezierPathWithRoundedRect:box(2,y-3,w,6) cornerRadius:3] fill];
+    [kpOutline() setFill]; [[UIBezierPath bezierPathWithRoundedRect:box(2,y-3,w,6) cornerRadius:3] fill];
     if (self.duration>0) {
         [[UIColor.whiteColor colorWithAlphaComponent:.65] setFill];
         if (self.source.total && self.source.total==self.source.saved) UIRectFill(box(2,y-3,w,6));

@@ -73,7 +73,7 @@ static NSArray *ordered(NSArray *files,BOOL descending) {
     self.search.attributedPlaceholder=[[NSAttributedString alloc] initWithString:@"搜索当前目录" attributes:@{NSForegroundColorAttributeName:muted()}];
     self.search.leftView=tile(nil,box(0,0,48,56),nil,0); glyph(self.search.leftView,@"search",24,muted(),12,16);
     self.search.leftViewMode=UITextFieldViewModeAlways; self.search.clearButtonMode=UITextFieldViewModeWhileEditing;
-    self.search.layer.cornerRadius=4; edge(self.search,outline());
+    self.search.layer.cornerRadius=4; edge(self.search,kpOutline());
     [self.search addTarget:self action:@selector(updateFilter) forControlEvents:UIControlEventEditingChanged];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardFrame:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [self reload];
@@ -181,7 +181,7 @@ static NSArray *ordered(NSArray *files,BOOL descending) {
         });
         b.layer.cornerRadius=8; b.titleLabel.font=font(12,UIFontWeightMedium);
         if (active) { b.backgroundColor=rgb(0x4A4458); b.accessibilityTraits|=UIAccessibilityTraitSelected; }
-        else edge(b,outline());
+        else edge(b,kpOutline());
         [b setTitleColor:active?rgb(0xE8DEF8):ink() forState:UIControlStateNormal];
         x+=width+8;
     }

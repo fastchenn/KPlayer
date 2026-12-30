@@ -11,7 +11,7 @@ static UIColor *muted(void) { return rgb(0x94A59D); }
 static UIColor *ink(void) { return rgb(0xE9F0EB); }
 static UIColor *warm(void) { return rgb(0xE8CBA0); }
 static UIColor *rule(void) { return rgb(0x2B3832); }
-static UIColor *outline(void) { return rgb(0x61766A); }
+static UIColor *kpOutline(void) { return rgb(0x61766A); }
 static UIColor *bad(void) { return rgb(0xFFB4AB); }
 static UIFont *font(CGFloat size,CGFloat weight) { return [UIFont systemFontOfSize:size weight:weight]; }
 static CGRect box(CGFloat x,CGFloat y,CGFloat w,CGFloat h) {
@@ -180,7 +180,7 @@ static void openLink(NSString *url) {
     [super layoutSubviews];
     CGFloat w=self.bounds.size.width;
     BOOL active=self.input.isFirstResponder,up=active||self.input.text.length;
-    self.layer.borderColor=(active?mint():outline()).CGColor; self.layer.borderWidth=active?2:1;
+    self.layer.borderColor=(active?mint():kpOutline()).CGColor; self.layer.borderWidth=active?2:1;
     self.input.frame=box(16,2,w-(self.secret?70:32),52); self.eye.frame=box(w-48,4,48,48);
     self.input.attributedPlaceholder=[[NSAttributedString alloc] initWithString:active?self.hint:@"" attributes:@{NSForegroundColorAttributeName:muted()}];
     self.captionView.textColor=active?mint():muted(); self.captionView.font=font(up?12:16,0);

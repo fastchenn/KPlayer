@@ -101,18 +101,18 @@
     for (NSUInteger i=0;i<3;i++) {
         UIButton *b=buttons[i]; b.frame=box(x+i*segment,y,segment,48);
         [b setImage:md(icons[i],show?17:22) forState:UIControlStateNormal];
-        [b setTitle:show?labels[i]:nil forState:UIControlStateNormal];
+        [b setTitle:show?[@" " stringByAppendingString:labels[i]]:nil forState:UIControlStateNormal];
         b.titleLabel.font=font(14,UIFontWeightMedium); b.titleLabel.adjustsFontSizeToFitWidth=YES;
-        b.titleEdgeInsets=UIEdgeInsetsMake(0,show?4:0,0,0);
     }
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds; UIEdgeInsets inset=self.view.safeAreaInsets;
     CGFloat W=bounds.size.width,H=bounds.size.height,w=W-inset.left-inset.right;
-    BOOL full=self.fullscreen,land=W>H,compact=full||land,wide=w-40>=640;
-    CGFloat padding=full?20:(w<360?12:24),inner=w-2*padding;
-    CGFloat panelHeight=full?(wide?116:164):land?174:322;
+    BOOL full=self.fullscreen,land=W>H,compact=full||land;
+    KPGeometry geometry=playerGeometry(w,land,full);
+    CGFloat padding=geometry.padding,inner=w-2*padding;
+    CGFloat panelHeight=geometry.panelHeight;
     CGFloat top=full?0:inset.top+64;
     if (!full) panelHeight=MIN(panelHeight,H-inset.bottom-top-40);
     CGFloat bottom=H-inset.bottom-panelHeight;
@@ -149,7 +149,7 @@
         rightTag(self.meta,self.demo?@"示例":self.stream?@"WebDAV":@"本地",self.demo?warm():mint(),inner,1);
         self.fileInfo=caption(self.meta,@"",11,box(0,30,inner,18)); [self updateFileInfo];
     }
-    CGFloat progress=full?8:land?3:86;
+    CGFloat progress=geometry.progress;
     self.bar.frame=box(left,progress,inner,full?28:36); [self.bar setNeedsDisplay];
     CGFloat timers=progress+(full?28:36);
     self.clock.frame=box(left,timers,inner/2,16); self.endTime.frame=box(left+inner/2,timers,inner/2,16);
@@ -157,14 +157,14 @@
     if (self.status.superview!=dest) [dest addSubview:self.status];
     self.status.textAlignment=full?NSTextAlignmentRight:NSTextAlignmentLeft;
     self.status.frame=full?box(inset.left+w*.56,inset.top,w*.44-16,64):box(left,timers+4+16,inner,land?16:28);
-    CGFloat cy=full?panelHeight-32:land?94:207;
-    CGFloat d=compact?44:58,DX=d/2+24+(compact?12:26);
+    CGFloat cy=geometry.transportCenter;
+    CGFloat d=geometry.diameter,DX=geometry.jumpOffset;
     self.toggle.frame=box(W/2-d/2,cy-d/2,d,d); self.toggle.layer.cornerRadius=d/2;
     self.rewindButton.frame=box(W/2-DX-24,cy-24,48,48);
     self.advanceButton.frame=box(W/2+DX-24,cy-24,48,48);
     self.divider.hidden=compact; self.divider.frame=box(left,244,inner,1);
-    CGFloat opt=full?(wide?panelHeight-56:panelHeight-104):land?118:248;
-    CGFloat available=full?MIN(inner-144,wide?MIN(228,inner/2-88):228):inner-96;
+    CGFloat opt=geometry.optionsTop;
+    CGFloat available=geometry.optionsWidth;
     [self layoutOptions:left y:opt width:available];
     self.lockButton.frame=box(right-144,opt,48,48);
     self.episodes.frame=box(right-96,opt,48,48); self.expandButton.frame=box(right-48,opt,48,48);
