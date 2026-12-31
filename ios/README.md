@@ -1,10 +1,10 @@
-# K Player · iOS 0.3.1 测试版
+# K Player · iOS 0.3.2 测试版
 
-使用 UIKit 和 libmpv，支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 5。源代码在 [Portable/](Portable/)。
+使用 UIKit 和 libmpv，支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 6。源代码在 [Portable/](Portable/)。
 
-[0.3.1 构建及 IPA 下载](https://github.com/fastchenn/KPlayer/actions/runs/52883791758) · [原生缓存集成测试](https://github.com/fastchenn/KPlayer/actions/runs/52883791773)
+[0.3.2 构建及 IPA 下载](https://github.com/fastchenn/KPlayer/actions/runs/52891478089) · [原生缓存集成测试](https://github.com/fastchenn/KPlayer/actions/runs/52883791773)
 
-在构建页的 Artifacts 中选择 `KPlayer-iOS-0.3.1-preview.ipa`。GitHub Actions 产物需要登录下载，保留 30 天。
+在构建页的 Artifacts 中选择 `KPlayer-iOS-0.3.2-preview.ipa`。GitHub Actions 产物需要登录下载，保留 30 天。
 
 原包未签名，需自行签名安装。若要沿用原连接和观看记录，请保持与上次相同的签名团队和应用标识，保留原应用数据。
 
@@ -16,9 +16,13 @@
 2. **添加连接**。填写名称和完整 WebDAV 目录地址，匿名访问时用户名和密码均留空。保存后点连接卡片进入目录。连接菜单可编辑或移除配置。密码存入设备钥匙串。选择「仅本次连接」不会保存凭据、进度和持久视频缓存。请优先使用 HTTPS，HTTP 会明文传输账号和密码。目录服务需支持 PROPFIND 和 HTTP Range。
 3. **浏览目录**。点路径里的「主页」「根目录」或任意祖先目录跳转，使用顶部搜索和刷新、全部 / 视频 / 文件夹筛选及名称排序。进入子目录后返回，原有列表位置、搜索和筛选保留。服务器没有提供大小时显示「大小未知」。
 4. **最近**。已保存的连接最多保留 500 条本机观看记录，旧版最后一条续播记录会在读取时迁移。点卡片可续播或重新播放，点文件夹图标定位文件。删除单条记录和清空历史都不会删除服务器上的媒体。关闭「记住播放位置」后，从媒体库打开会从头播放，仍可在「最近」中选择续播。
-5. **播放**。竖屏面板显示文件信息、播放时间、下载速度、磁盘读取速度和缓存白条。全屏时点画面显示控件，横滑定位，长按临时 2 倍速。锁定后点画面，再按锁图标解锁。宽屏的传输控件居中，空间不足时分为两行。字幕、音轨、选集和倍速分别操作。
+5. **播放**。竖屏面板显示文件信息、播放时间、下载速度、磁盘读取速度和缓存白条。点进度条可直接跳转，按住拖动可以预览时间，松手后跳转。全屏时点画面显示控件，横滑定位，长按临时 2 倍速。锁定后点画面，再按锁图标解锁。宽屏的传输控件居中，空间不足时分为两行。字幕、音轨、选集和倍速分别操作。
 6. **字幕与缓存**。在同一 WebDAV 目录放置 `电影.mkv` 和 `电影.zh-Hans.ass` 后从目录开片。自动匹配 SRT、ASS、SSA、VTT，最多 8 份，每份不超过 4 MiB。本地文件可从字幕菜单手动导入。暂停时可继续预缓存。看到「全片已缓存」后，可退出播放器并在断网时从「最近」重开。
 7. **设置**。调整硬解偏好、续播、缓存总容量和预缓存大小，查看已用空间或清除缓存。「修改首页文字」保留两行标题和说明文字的原有样式。
+
+## 0.3.2 的进度条修复
+
+普通和全屏模式都改用 UIKit 的触摸跟踪回调，触控区高 44 点。点按或拖动结束后提交一次跳转，取消手势会保留原播放位置。等待解码器定位期间短暂保留目标时间，避免进度条立即跳回旧位置。
 
 ## 0.3.1 的播放变化
 
@@ -37,11 +41,13 @@
 
 ## 构建与验证
 
-[构建脚本](../.github/workflows/ios-portable.yml) 在 GitHub Actions 的 Ubuntu 环境调用 Clang 和 LLD，通过固定提交的 Theos iPhoneOS 16.5 接口文件链接 iOS 公开框架。脚本验证 Mach-O 架构、目标平台、动态库、未签名状态、IPA 文件结构和 CRC。此分支保留的 `Sources/` 和 `build.sh` 是早期 SwiftUI 实验，不用于 0.3.1。
+[构建脚本](../.github/workflows/ios-portable.yml) 在 GitHub Actions 的 Ubuntu 环境调用 Clang 和 LLD，通过固定提交的 Theos iPhoneOS 16.5 接口文件链接 iOS 公开框架。脚本验证 Mach-O 架构、目标平台、动态库、未签名状态、IPA 文件结构和 CRC。此分支保留的 `Sources/` 和 `build.sh` 是早期 SwiftUI 实验，不用于 0.3.2。
 
 在安装 FFmpeg、libavformat-dev、libmpv-dev 和 C 编译器的 Linux 环境运行 `bash ios/Portable/test.sh`。布局测试覆盖 320–1366 点可用宽度、横竖屏及全屏切换时的按钮边界。媒体测试生成 12 秒的 MP4、MKV，检查索引和逐块缺失情况下的区间，另用主机 libmpv 通过自定义读取回调加载两种容器，分别叠加四种字幕并跳转到第 8、2、6 秒，比对播放时间和字幕文字。
 
 macOS 上的 [原生测试](Portable/native_cache_test.m) 使用应用的 NSURLSession 读取器和磁盘缓存。测试服务器先返回 64 KiB 并暂停，再返回剩余数据，用于检查首次读取、时间轴索引共享请求、断网重开、拖动切换区间和单次响应长度受限的情况。它不测量公网吞吐量。
+
+[iPhone 模拟器测试](https://github.com/fastchenn/KPlayer/actions/runs/52891478211) 在独立的 UIKit 测试应用中加载播放器使用的进度条，分别在竖屏和横屏全屏布局验证点按、拖动、时间换算和每次操作的提交次数。实际媒体跳转由上述 libmpv 测试单独验证。
 
 上述测试不含 iOS 界面截图比对。需要实机验证 Metal 显示、VideoToolbox 是否命中、音画同步、中文字体、WebDAV 连接、重启后的磁盘读取和断网拖动。
 
