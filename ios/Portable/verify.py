@@ -7,7 +7,7 @@ from pathlib import Path
 app = Path("Payload/KPlayer.app")
 info = plistlib.loads(Path("../Info.plist").read_bytes())
 info.update(CFBundleSupportedPlatforms=["iPhoneOS"], DTPlatformName="iphoneos",
-            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.2", CFBundleVersion="6")
+            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.3", CFBundleVersion="7")
 info["UIApplicationSceneManifest"] = {
     "UIApplicationSupportsMultipleScenes": False,
     "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
@@ -44,7 +44,7 @@ for action in ("beginTrackingWithTouch:", "continueTrackingWithTouch:", "endTrac
     assert (action+"withEvent:").encode() in binary,action
 print("PASS: UIKit progress bar tracking selectors")
 print(f'PASS: native screens and {len(icons)} Material icons')
-ipa = "KPlayer-iOS-0.3.2-preview.ipa"
+ipa = "KPlayer-iOS-0.3.3-preview.ipa"
 with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
     for p in sorted(app.iterdir()):
         z.write(p)
