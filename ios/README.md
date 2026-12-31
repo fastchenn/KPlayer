@@ -1,18 +1,18 @@
-# K Player · iOS 0.3.2 测试版
+# K Player · iOS 0.3.3 测试版
 
-使用 UIKit 和 libmpv，支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 6。源代码在 [Portable/](Portable/)。
+使用 UIKit 和 libmpv，支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 7。源代码在 [Portable/](Portable/)。
 
-[0.3.2 构建及 IPA 下载](https://github.com/fastchenn/KPlayer/actions/runs/52891478089) · [原生缓存集成测试](https://github.com/fastchenn/KPlayer/actions/runs/52883791773)
+[0.3.3 构建及 IPA 下载](https://github.com/fastchenn/KPlayer/actions/runs/52894010399) · [原生缓存集成测试](https://github.com/fastchenn/KPlayer/actions/runs/52883791773)
 
-在构建页的 Artifacts 中选择 `KPlayer-iOS-0.3.2-preview.ipa`。GitHub Actions 产物需要登录下载，保留 30 天。
+在构建页的 Artifacts 中选择 `KPlayer-iOS-0.3.3-preview.ipa`。GitHub Actions 产物需要登录下载，保留 30 天。
 
 原包未签名，需自行签名安装。若要沿用原连接和观看记录，请保持与上次相同的签名团队和应用标识，保留原应用数据。
 
 [Android 界面参照](https://github.com/fastchenn/KPlayer/tree/6718b91dca91f8c9316fcacc321089cd0a3eb03c/app/src/main/java/dev/davplayer/app/ui)
 
-## 分支上的全屏布局更新
+## 0.3.3 的全屏布局更新
 
-全屏时，顶部信息栏和底部控制栏使用整个窗口宽度。返回图标、缓存状态、进度条和时间标记共用距屏幕两侧 16 点的视觉边界。文件名按状态文字的实际宽度分配空间。普通模式仍保留系统安全区。此项改动在上方 0.3.2 安装包构建之后提交。
+全屏时，顶部信息栏和底部控制栏使用整个窗口宽度。返回图标、缓存状态、进度条和时间标记共用距屏幕两侧 16 点的视觉边界。文件名按状态文字的实际宽度分配空间。普通模式仍保留系统安全区。
 
 ## 体验新版
 
@@ -45,13 +45,13 @@
 
 ## 构建与验证
 
-[构建脚本](../.github/workflows/ios-portable.yml) 在 GitHub Actions 的 Ubuntu 环境调用 Clang 和 LLD，通过固定提交的 Theos iPhoneOS 16.5 接口文件链接 iOS 公开框架。脚本验证 Mach-O 架构、目标平台、动态库、未签名状态、IPA 文件结构和 CRC。此分支保留的 `Sources/` 和 `build.sh` 是早期 SwiftUI 实验，不用于 0.3.2。
+[构建脚本](../.github/workflows/ios-portable.yml) 在 GitHub Actions 的 Ubuntu 环境调用 Clang 和 LLD，通过固定提交的 Theos iPhoneOS 16.5 接口文件链接 iOS 公开框架。脚本验证 Mach-O 架构、目标平台、动态库、未签名状态、IPA 文件结构和 CRC。此分支保留的 `Sources/` 和 `build.sh` 是早期 SwiftUI 实验，不用于 0.3.3。
 
 在安装 FFmpeg、libavformat-dev、libmpv-dev 和 C 编译器的 Linux 环境运行 `bash ios/Portable/test.sh`。布局测试覆盖 320–1366 点可用宽度、横竖屏及全屏切换时的按钮边界。媒体测试生成 12 秒的 MP4、MKV，检查索引和逐块缺失情况下的区间，另用主机 libmpv 通过自定义读取回调加载两种容器，分别叠加四种字幕并跳转到第 8、2、6 秒，比对播放时间和字幕文字。
 
 macOS 上的 [原生测试](Portable/native_cache_test.m) 使用应用的 NSURLSession 读取器和磁盘缓存。测试服务器先返回 64 KiB 并暂停，再返回剩余数据，用于检查首次读取、时间轴索引共享请求、断网重开、拖动切换区间和单次响应长度受限的情况。它不测量公网吞吐量。
 
-[iPhone 模拟器测试](https://github.com/fastchenn/KPlayer/actions/runs/52891478211) 在独立的 UIKit 测试应用中加载播放器使用的进度条，分别在竖屏和横屏全屏布局验证点按、拖动、时间换算和每次操作的提交次数。实际媒体跳转由上述 libmpv 测试单独验证。
+[iPhone 模拟器测试](https://github.com/fastchenn/KPlayer/actions/runs/52891478211) 上次在编译 XcodeGen 时超时，尚未验证竖屏和横屏下的实际触摸操作。实际媒体跳转由上述 libmpv 测试单独验证。
 
 上述测试不含 iOS 界面截图比对。需要实机验证 Metal 显示、VideoToolbox 是否命中、音画同步、中文字体、WebDAV 连接、重启后的磁盘读取和断网拖动。
 
