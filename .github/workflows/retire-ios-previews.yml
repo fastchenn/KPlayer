@@ -1,0 +1,28 @@
+name: Retire iOS preview releases
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths: ['.github/workflows/retire-ios-previews.yml']
+permissions:
+  contents: write
+jobs:
+  remove:
+    if: github.repository == 'fastchenn/KPlayer' && github.actor == 'fastchenn' && github.event.head_commit.message == 'Remove the two published K Player iOS previews and their release assets'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify both iOS previews and remove exactly those two release records
+        run: |
+          set -euo pipefail
+          api=repos/fastchenn/KPlayer/releases
+          gh api "$api?per_page=100" > before.json
+          gh api "$api/503426793" | jq -e '.id==503426793 and .tag_name=="ios-v0.3.0" and .name=="K Player iOS 0.3.0" and .prerelease and (.draft|not) and ([.assets[].id]|sort)==[969408005,969408006]'
+          gh api "$api/503302996" | jq -e '.id==503302996 and .tag_name=="ios-v0.2.0" and .name=="K Player iOS 0.2.0" and .prerelease and (.draft|not) and ([.assets[].id]|sort)==[968787793,968787794]'
+          gh api "$api/503426793" -X DELETE
+          gh api "$api/503302996" -X DELETE
+          gh api "$api?per_page=100" > after.json
+          jq -e 'all(.[]; .id!=503426793 and .id!=503302996)' after.json
+          diff <(jq -Sc '[.[] | select(.id!=503426793 and .id!=503302996) | [.id,.tag_name,[.assets[].id]]] | sort' before.json) <(jq -Sc '[.[] | [.id,.tag_name,[.assets[].id]]] | sort' after.json)
+          gh api "$api/latest" --jq .tag_name
