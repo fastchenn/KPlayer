@@ -1,11 +1,14 @@
 #import "Stream.h"
 #import <stdio.h>
 #import <math.h>
+#import <Foundation/Foundation.h>
+#ifndef KP_CACHE_TEST
 #import <UIKit/UIKit.h>
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Security/Security.h>
+#endif
 
 static BOOL valid(NSURL *u) {
     if (!u.host.length || u.user || u.password || u.query || u.fragment ||

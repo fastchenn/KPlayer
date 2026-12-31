@@ -1,8 +1,12 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <sys/stat.h>
+#ifndef KP_CACHE_TEST
 #import "Timeline.h"
 #import <mpv/client.h>
 #import <mpv/stream_cb.h>
+#else
+typedef struct { void *items; int count; } KPIndex;
+#endif
 #define KPG (1024LL*1024*1024)
 static NSString *kpDigest(NSString *s) {
     NSData *d=[s dataUsingEncoding:NSUTF8StringEncoding];
@@ -13,7 +17,11 @@ static NSString *kpDigest(NSString *s) {
     return hex;
 }
 static NSString *kpRoot(void) {
+#ifdef KP_CACHE_TEST
+    return NSProcessInfo.processInfo.environment[@"KP_TEST_ROOT"];
+#else
     return [NSSearchPathForDirectoriesInDomains(NSCachesDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"KPlayer2"];
+#endif
 }
 static long long kpQuota(void) { return ([defaults() integerForKey:@"capacity"]?:5)*KPG; }
 static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KPG; }
@@ -111,7 +119,9 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 @property(nonatomic,strong) NSArray<NSURL *> *siblings;
 @property(nonatomic,strong) NSString *token;
 @end
+#ifndef KP_CACHE_TEST
 static int kpSourceRead(void *,int64_t,uint8_t *,int);
+#endif
 @implementation Source
 - (instancetype)init {
     if ((self=[super init])) {
@@ -387,6 +397,7 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     [self commit:op.body block:b];
     return op.body;
 }
+#ifndef KP_CACHE_TEST
 - (void)index {
     if (!self.persistent || self.saved==self.total) return;
     NSString *ext=self.url.pathExtension.lowercaseString;
@@ -434,8 +445,10 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
         free(missing); self.saved=saved; self.bars=bars; self.updating=NO;
     });
 }
+#endif
 @end
 
+#ifndef KP_CACHE_TEST
 static int kpSourceRead(void *ctx,int64_t pos,uint8_t *out,int count) {
     @autoreleasepool {
         Source *source=(__bridge Source *)ctx;
@@ -484,3 +497,5 @@ static int kpOpenMedia(void *ctx,char *url,mpv_stream_cb_info *info) {
         return 0;
     }
 }
+
+#endif

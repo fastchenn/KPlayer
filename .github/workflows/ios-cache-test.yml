@@ -1,0 +1,25 @@
+name: iOS native cache integration
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths:
+      - 'ios/Portable/native_*'
+      - 'ios/Portable/Cache.h'
+      - 'ios/Portable/Stream.h'
+      - 'ios/Portable/Network.h'
+      - '.github/workflows/ios-cache-test.yml'
+permissions:
+  contents: read
+jobs:
+  cache:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise the same Objective-C reader against a local range server
+        working-directory: ios/Portable
+        run: |
+          clang -Wall -fobjc-arc -fblocks -O2 -framework Foundation native_cache_test.m -o "$RUNNER_TEMP/check"
+          python3 native_server.py "$RUNNER_TEMP/check"
