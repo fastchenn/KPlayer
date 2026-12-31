@@ -1,0 +1,35 @@
+name: Verify iOS fullscreen layout without packaging
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths: ['.github/workflows/ios-check-layout.yml']
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: theos/sdks
+          ref: 87295f1333980f7d0d6f69a0c6ba57fa11fe5c6d
+          path: sdk
+          sparse-checkout: |
+            iPhoneOS16.5.sdk/usr
+            iPhoneOS16.5.sdk/System/Library/Frameworks
+          persist-credentials: false
+      - uses: actions/cache@v5
+        with:
+          path: ios/build/native/*.zip
+          key: mpvkit-1-${{ hashFiles('ios/Portable/frameworks.lock') }}
+      - name: Run geometry assertions and check UIKit source without linking
+        run: |
+          set -euo pipefail
+          cc -Wall -Werror -fsanitize=undefined ios/Portable/geometry_test.c -lm -o "$RUNNER_TEMP/geometry"
+          "$RUNNER_TEMP/geometry"
+          python3 ios/Portable/frameworks.py
+          clang -target arm64-apple-ios16.0 -isysroot "$PWD/sdk/iPhoneOS16.5.sdk" -fobjc-arc -fblocks -Wall -Iios/build/native/include -Iios/build/native/include/libmpv -Werror=objc-method-access -Werror=incompatible-pointer-types -fsyntax-only ios/Portable/main.m
