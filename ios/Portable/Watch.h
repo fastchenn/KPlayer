@@ -61,6 +61,8 @@ static NSString *kpTime(double seconds) {
 @property(nonatomic,strong) NSURL *url;
 @property(nonatomic,strong) Source *stream;
 @property(nonatomic,strong) VideoSurface *surface;
+@property(nonatomic,strong) CALayer *viewport;
+@property(nonatomic) double videoWidth,videoHeight;
 @property(nonatomic,strong) NSTimer *timer;
 @property(nonatomic,copy) NSString *libraryID,*temp;
 @property(nonatomic,strong) WhiteBar *bar;
@@ -70,7 +72,7 @@ static NSString *kpTime(double seconds) {
 @property(nonatomic) BOOL scoped,closed,loaded,paused,swiping,ended;
 @property(nonatomic) double position,duration,swipeStart,rate,lastTouch,toastUntil;
 @property(nonatomic) int ticks;
-@property(nonatomic,strong) NSDictionary *sizes;
+@property(nonatomic,strong) NSDictionary *sizes,*versions;
 @property(nonatomic,strong) NSArray *demoFiles;
 @property(nonatomic,copy) NSString *serverName;
 @property(nonatomic,strong) UIView *header,*meta,*preview,*topInfo,*divider;
@@ -80,7 +82,7 @@ static NSString *kpTime(double seconds) {
 @property(nonatomic) BOOL demo,explicitResume,fullscreen,locked,boosting;
 @property(nonatomic) UIInterfaceOrientation originalOrientation;
 @property(nonatomic) double sampleTime;
-@property(nonatomic) long long bytesPerSecond,lastBytes;
+@property(nonatomic) long long bytesPerSecond,lastBytes,diskSpeed,lastDisk;
 @end
 @implementation Watch
 #import "PlayerLayout.inc"
@@ -116,7 +118,7 @@ static NSString *kpTime(double seconds) {
                          @"hwdec":[defaults() boolForKey:@"softwareOnly"]?@"no":@"videotoolbox",@"config":@"no",@"load-scripts":@"no",
                          @"sub-auto":@"no",@"audio-file-auto":@"no",@"autoload-files":@"no",
                          @"ytdl":@"no",@"osc":@"no",@"input-default-bindings":@"no",
-                         @"keep-open":@"yes",@"idle":@"yes",@"cache":@"yes",@"demuxer-max-bytes":@"32MiB",
+                         @"sub-use-margins":@"no",@"keep-open":@"yes",@"idle":@"yes",@"cache":@"yes",@"demuxer-max-bytes":@"32MiB",
                          @"demuxer-max-back-bytes":@"12MiB",@"demuxer-readahead-secs":@"10",
                          @"slang":@"zh,chi,zho,chs,cht",@"sub-font":@"PingFang SC",@"sub-font-size":@"43",
                          @"speed":[NSString stringWithFormat:@"%g",self.rate]};
@@ -134,10 +136,12 @@ static NSString *kpTime(double seconds) {
     mpv_observe_property(_mpv,4,"eof-reached",MPV_FORMAT_FLAG);
     mpv_observe_property(_mpv,5,"track-list/count",MPV_FORMAT_INT64);
     mpv_observe_property(_mpv,6,"paused-for-cache",MPV_FORMAT_FLAG);
+    mpv_observe_property(_mpv,7,"dwidth",MPV_FORMAT_INT64);
+    mpv_observe_property(_mpv,8,"dheight",MPV_FORMAT_INT64);
     NSString *path=self.stream?self.stream.token:self.url.path;
     const char *cmd[]={"loadfile",path.UTF8String,"replace",NULL};
     if (mpv_command_async(_mpv,0,cmd)<0) [self failure:@"无法载入文件。"];
-    [self.stream index]; [self.stream warm];
+    [self.stream warm];
 }
 - (void)set:(const char *)key value:(NSString *)value {
     if (!_mpv) return;
@@ -152,13 +156,18 @@ static NSString *kpTime(double seconds) {
         if (ev->event_id==MPV_EVENT_NONE) break;
         if (ev->event_id==MPV_EVENT_FILE_LOADED) {
             self.loaded=YES; self.toast.hidden=YES; self.lastTouch=now;
-            [self updateState]; [self menus]; [self subtitles];
+            [self updateState]; [self menus]; [self.stream index]; [self subtitles];
         }
         if (ev->event_id==MPV_EVENT_END_FILE && ((mpv_event_end_file *)ev->data)->reason==MPV_END_FILE_REASON_ERROR)
             [self failure:self.stream.problem?:@"播放失败，请检查媒体编码、网络和缓存是否完整。"];
         if (ev->event_id!=MPV_EVENT_PROPERTY_CHANGE) continue;
         mpv_event_property *p=ev->data;
         if (!p || !p->data || p->format==MPV_FORMAT_NONE) continue;
+        if ((ev->reply_userdata==7 || ev->reply_userdata==8) && p->format==MPV_FORMAT_INT64) {
+            if (ev->reply_userdata==7) self.videoWidth=*(int64_t *)p->data;
+            else self.videoHeight=*(int64_t *)p->data;
+            [self.view setNeedsLayout];
+        }
         if (ev->reply_userdata==1 && isfinite(*(double *)p->data)) self.position=*(double *)p->data;
         if (ev->reply_userdata==2 && isfinite(*(double *)p->data)) { self.duration=*(double *)p->data; [self updateState]; }
         if (ev->reply_userdata==3) {
@@ -173,7 +182,10 @@ static NSString *kpTime(double seconds) {
             else if ([self.toast.text isEqual:@"正在缓冲…"]) self.toast.hidden=YES;
         }
     }
-    if (!self.loaded) return;
+    if (!self.loaded) {
+        if (self.stream && self.retry.hidden) [self updateStatus];
+        return;
+    }
     if (self.fullscreen && !self.presentedViewController && (self.locked||!self.paused) && !self.swiping && !self.bar.tracking && now-self.lastTouch>4 && !self.controls.hidden) [self visible:NO];
     if (self.ticks++%8==0) [self.stream snapshot];
     if (self.ticks%28==0) [self record];
@@ -337,7 +349,7 @@ static NSString *kpTime(double seconds) {
         Directory *request=[Directory new]; __weak Directory *ref=request;
         [request load:weak.url.URLByDeletingLastPathComponent auth:s.auth done:^(NSArray *files,NSString *err) {
             if (err) { dialog.failed=YES; [dialog.view setNeedsLayout]; return; }
-            s.siblings=files; weak.sizes=ref.sizes; [dialog populate:files];
+            s.siblings=files; weak.sizes=ref.sizes; weak.versions=ref.versions; [dialog populate:files];
         }];
     };
     [self presentViewController:vc animated:YES completion:nil];
@@ -358,10 +370,10 @@ static NSString *kpTime(double seconds) {
     if (!url || self.closed) return;
     Watch *next=[Watch new]; next.url=url; next.libraryID=self.libraryID;
     next.fullscreen=self.fullscreen; next.originalOrientation=self.originalOrientation;
-    next.sizes=self.sizes; next.serverName=self.serverName; next.demo=self.demo; next.demoFiles=self.demoFiles;
+    next.sizes=self.sizes; next.versions=self.versions; next.serverName=self.serverName; next.demo=self.demo; next.demoFiles=self.demoFiles;
     if (self.stream) {
         Source *s=[Source new]; s.url=url; s.root=self.stream.root; s.auth=self.stream.auth;
-        s.libraryID=self.libraryID; s.siblings=self.stream.siblings; next.stream=s;
+        s.libraryID=self.libraryID; s.siblings=self.stream.siblings; s.listedSize=[self.sizes[url] longLongValue]; s.versionHint=self.versions[url]; next.stream=s;
     }
     [self stop]; [self.navigationController setViewControllers:@[next] animated:NO];
 }

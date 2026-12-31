@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd ios/Portable
+cc -Wall -Werror -O2 stream_test.c -o /tmp/kp-stream
+/tmp/kp-stream
 cc -Wall -Werror geometry_test.c -o /tmp/kp-layout -lm
 /tmp/kp-layout
 cc -Wall -O2 test.c -o /tmp/kptest -lavformat -lavcodec -lavutil -lm

@@ -33,15 +33,21 @@ static BOOL saveAuth(NSString *key,NSString *auth) {
 #import "Home.h"
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
-@property(nonatomic,strong) UIWindow *window;
 @end
 @implementation AppDelegate
-- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
-    UIWindow *w=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+@end
+
+@interface KPSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@end
+@implementation KPSceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
+    UIWindow *w=[[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:[Home new]];
     [nav setNavigationBarHidden:YES animated:NO];
     w.tintColor=mint(); w.backgroundColor=dark(); w.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    w.rootViewController=nav; self.window=w; [w makeKeyAndVisible]; return YES;
+    w.rootViewController=nav; self.window=w; [w makeKeyAndVisible];
 }
 @end
 int main(int argc,char *argv[]) {

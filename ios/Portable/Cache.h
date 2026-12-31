@@ -3,7 +3,6 @@
 #import "Timeline.h"
 #import <mpv/client.h>
 #import <mpv/stream_cb.h>
-#define KPB (2LL*1024*1024)
 #define KPG (1024LL*1024*1024)
 static NSString *kpDigest(NSString *s) {
     NSData *d=[s dataUsingEncoding:NSUTF8StringEncoding];
@@ -92,8 +91,16 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 @property(nonatomic,copy) NSString *auth,*libraryID,*folder,*tag,*problem;
 @property(nonatomic) long long total;
 @property(atomic) BOOL stopped,stale;
-@property(atomic) long long playBlock;
-@property(nonatomic,strong) NSArray *stripes;
+@property(nonatomic) long long playBlock,cursor,demand,activeBlock,failedBlock,listedSize;
+@property(nonatomic,strong) NSCondition *gate;
+@property(nonatomic,strong) FetchPool *pool;
+@property(nonatomic,strong) Fetch *transfer;
+@property(nonatomic,strong) NSMutableData *live;
+@property(nonatomic,strong) NSDictionary *manifest;
+@property(nonatomic,copy) NSString *versionHint;
+@property(nonatomic) BOOL unversioned;
+@property(atomic) BOOL writeFailed;
+@property(atomic) long long diskRead;
 @property(nonatomic,strong) NSCache *memory;
 @property(nonatomic,strong) NSMutableSet<Fetch *> *requests;
 @property(nonatomic,strong) NSMutableIndexSet *required;
@@ -108,24 +115,24 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
 @implementation Source
 - (instancetype)init {
     if ((self=[super init])) {
-        NSMutableArray *locks=[NSMutableArray array];
-        for (int i=0;i<97;i++) [locks addObject:[NSObject new]];
-        _stripes=locks;
+        _gate=[NSCondition new]; _pool=[FetchPool new];
+        _playBlock=_demand=_activeBlock=_failedBlock=-1;
         _memory=[NSCache new]; _memory.totalCostLimit=12*KPB;
         _requests=[NSMutableSet set]; _required=[NSMutableIndexSet indexSet];
         _token=[NSString stringWithFormat:@"kplayer://%@",NSUUID.UUID.UUIDString];
     } return self;
 }
-- (void)dealloc { free(_timeline.items); }
+- (void)dealloc { [_pool close]; free(_timeline.items); }
 - (void)stop {
     self.stopped=YES;
+    [self.gate lock]; [self.transfer cancel]; [self.gate broadcast]; [self.gate unlock];
+    [self.pool close];
     @synchronized(self.requests) { for (Fetch *op in self.requests) [op.task cancel]; }
 }
 - (Fetch *)get:(NSURL *)url at:(long long)pos length:(NSUInteger)n {
-    Fetch *op=[Fetch new];
+    Fetch *op=[Fetch new]; op.pool=self.pool;
     @synchronized(self.requests) { if (self.stopped) return nil; [self.requests addObject:op]; }
     [op fetch:url root:self.root auth:self.auth offset:pos bytes:n];
-    @synchronized(self.requests) { self.received+=op.body.length; }
     @synchronized(self.requests) { [self.requests removeObject:op]; }
     return op;
 }
@@ -142,93 +149,246 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     NSString *info=[base stringByAppendingPathComponent:@"current.plist"];
     BOOL enabled=self.libraryID && ![defaults() boolForKey:@"noCache"];
     NSDictionary *old=enabled?[NSDictionary dictionaryWithContentsOfFile:info]:nil;
-    Fetch *f=[self get:self.url at:0 length:1];
-    if (self.stopped) return NO;
-    if (f.ok) {
-        self.total=f.total; self.tag=f.tag;
-        self.persistent=enabled;
-        // Without a validator reuse is limited to this session.
-        NSString *version=kpDigest([NSString stringWithFormat:@"%@:%lld",f.tag.length?f.tag:NSUUID.UUID.UUIDString,f.total]);
-        self.folder=[base stringByAppendingPathComponent:version];
-        if (enabled) {
-            if (old && ![version isEqual:old[@"version"]]) [[BlockStore shared] clearPrefix:base];
-            [NSFileManager.defaultManager createDirectoryAtPath:self.folder withIntermediateDirectories:YES attributes:nil error:NULL];
-            [@{@"size":@(f.total),@"version":version} writeToFile:info atomically:YES];
+    long long prior=[old[@"size"] longLongValue];
+    BOOL known=prior>0 && prior<(1LL<<43) && [old[@"version"] length]==64;
+    // An explicit resume from history can play a complete local copy without
+    // waiting on a network probe. Directory opens validate the listing first.
+    if (known && !self.siblings && prior<=kpQuota()) {
+        self.total=prior; self.folder=[base stringByAppendingPathComponent:old[@"version"]];
+        BOOL complete=YES;
+        for (long long b=0;b*KPB<prior;b++) {
+            if (self.stopped) return NO;
+            if (![self exists:b]) { complete=NO; break; }
         }
-    } else if (old && f.code==0 && [old[@"size"] longLongValue]>0 && [old[@"size"] longLongValue]<(1LL<<43)) {
-        self.offline=YES; self.persistent=YES; self.total=[old[@"size"] longLongValue];
-        self.folder=[base stringByAppendingPathComponent:old[@"version"]];
-    } else { self.problem=f.code==401||f.code==403?@"连接授权已失效。":@"无法读取视频，请检查网络及服务器的 Range 支持。"; return NO; }
+        if (complete) { self.offline=YES; self.persistent=YES; self.saved=prior; return YES; }
+    }
+    NSString *validator=nil;
+    if (self.listedSize>0 && self.listedSize<(1LL<<43) && self.versionHint.length) {
+        self.total=self.listedSize;
+        validator=self.versionHint;
+    } else {
+        Fetch *f=[self get:self.url at:0 length:1];
+        if (self.stopped) return NO;
+        if (f.ok) {
+            self.total=f.total; self.tag=f.tag; validator=f.tag;
+            if (known && prior==f.total && f.tag.length && [old[@"http"] isEqual:f.tag]) validator=old[@"validator"]?:f.tag;
+        } else if (known && f.code==0 && (!self.listedSize || self.listedSize==prior)) {
+            self.offline=YES; self.persistent=YES; self.total=prior;
+            self.folder=[base stringByAppendingPathComponent:old[@"version"]];
+            [self.required addIndex:0]; return YES;
+        } else {
+            self.problem=f.code==401||f.code==403?@"连接授权已失效。":@"无法读取视频，请检查网络及服务器的 Range 支持。";
+            return NO;
+        }
+    }
+    self.persistent=enabled;
+    self.unversioned=!validator.length;
+    NSString *version=kpDigest([NSString stringWithFormat:@"%@:%lld",validator.length?validator:NSUUID.UUID.UUIDString,self.total]);
+    self.folder=[base stringByAppendingPathComponent:version];
+    if (enabled) {
+        if (old && ![version isEqual:old[@"version"]]) [[BlockStore shared] clearPrefix:base];
+        [NSFileManager.defaultManager createDirectoryAtPath:self.folder withIntermediateDirectories:YES attributes:nil error:NULL];
+        if (known && [version isEqual:old[@"version"]]) self.tag=old[@"http"];
+        self.manifest=@{@"size":@(self.total),@"version":version,@"validator":validator?:@""};
+        [self saveManifest];
+    }
     [self.required addIndex:0];
     return YES;
 }
-- (NSData *)block:(long long)b {
-    if (b<0) return nil;
-    // Readers for the same block share the completed transfer. A seek to
-    // another block need not wait behind an unrelated prefetch.
-    @synchronized(self.stripes[b%self.stripes.count]) { return [self fetchBlock:b]; }
+- (void)saveManifest {
+    NSMutableDictionary *info=self.manifest.mutableCopy;
+    if (self.tag.length) info[@"http"]=self.tag;
+    NSString *p=[self.folder.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"current.plist"];
+    if (![info writeToFile:p atomically:YES]) self.writeFailed=YES;
 }
-- (NSData *)fetchBlock:(long long)b {
-    if (self.stopped || self.stale || b<0 || b*KPB>=self.total) return nil;
+- (BOOL)check:(Fetch *)op {
+    @synchronized(self) {
+        if (self.stale || self.stopped) return NO;
+        if (op.total!=self.total || (self.tag.length && ![self.tag isEqual:op.tag])) {
+            self.stale=YES; self.problem=@"服务器上的文件已改变，请刷新目录再打开。"; return NO;
+        }
+        if (!self.tag.length && op.tag.length) {
+            self.tag=op.tag;
+            if (self.persistent) [self saveManifest];
+        }
+        return YES;
+    }
+}
+- (NSData *)cached:(long long)b {
     NSData *found=[self.memory objectForKey:@(b)];
     if (found) return found;
-    NSString *p=[self path:b];
-    long long need=[self length:b];
-    if (self.persistent) {
-        NSData *disk=[NSData dataWithContentsOfFile:p];
-        if (disk.length==need) {
-            [[BlockStore shared] touch:p]; [self.memory setObject:disk forKey:@(b) cost:disk.length]; return disk;
-        }
-    }
-    if (self.offline) return nil;
-    NSString *part=[p.stringByDeletingPathExtension stringByAppendingPathExtension:@"part"];
-    NSData *prefix=self.persistent?[NSData dataWithContentsOfFile:part]:nil;
-    if (prefix.length>=need) prefix=nil;
-    Fetch *op=[self get:self.url at:b*KPB+prefix.length length:need-prefix.length];
-    if (!op.valid) return nil;
-    if (op.total!=self.total || (self.tag.length && ![self.tag isEqual:op.tag])) {
-        self.stale=YES; self.problem=@"服务器上的文件已改变，请重新打开。"; return nil;
-    }
-    NSMutableData *bytes=prefix.mutableCopy ?: [NSMutableData data];
-    [bytes appendData:op.body];
-    if (!op.ok || bytes.length!=need) {
-        if (self.persistent && bytes.length<need && bytes.length>prefix.length) [[BlockStore shared] write:bytes path:part];
-        return nil;
-    }
-    if (self.persistent && !self.stopped) {
-        BlockStore *store=[BlockStore shared];
-        if (store.bytes+need>kpQuota()) {
-            @synchronized(self) {
-                [store touch:[self path:0]];
-                if (_timeline.count) for (NSUInteger i=self.required.firstIndex;i!=NSNotFound;i=[self.required indexGreaterThanIndex:i])
-                    [store touch:[self path:i]];
-            }
-        }
-        [store write:bytes path:p];
-    }
+    if (!self.persistent) return nil;
+    NSString *path=[self path:b];
+    NSData *data=[NSData dataWithContentsOfFile:path];
+    if (data.length!=[self length:b]) return nil;
+    [[BlockStore shared] touch:path];
+    [self.memory setObject:data forKey:@(b) cost:data.length];
+    self.diskRead+=data.length;
+    return data;
+}
+- (NSString *)partial:(long long)b {
+    return [[self path:b].stringByDeletingPathExtension stringByAppendingPathExtension:@"part"];
+}
+- (void)commit:(NSData *)bytes block:(long long)b {
     [self.memory setObject:bytes forKey:@(b) cost:bytes.length];
-    return bytes;
+    if (!self.persistent || self.writeFailed) return;
+    BlockStore *store=[BlockStore shared];
+    BOOL trim;
+    @synchronized(store) { trim=store.bytes+(long long)bytes.length>kpQuota(); }
+    if (trim) {
+        [store touch:[self path:0]];
+        @synchronized(self) {
+            if (_timeline.count) for (NSUInteger i=self.required.firstIndex;i!=NSNotFound;i=[self.required indexGreaterThanIndex:i])
+                [store touch:[self path:i]];
+        }
+    }
+    if (![store write:bytes path:[self path:b]]) self.writeFailed=YES;
+}
+// One writer for a contiguous run. Publish each slice to the demuxer first,
+// then commit only complete immutable blocks. Never hold the reader lock on IO.
+- (BOOL)feed:(NSData *)data from:(Fetch *)op {
+    if (!op.count && ![self check:op]) return NO;
+    self.received+=data.length;
+    NSUInteger pos=0;
+    while (pos<data.length) {
+        [self.gate lock];
+        if (self.stopped || op.cancelled || self.stale) { [self.gate unlock]; return NO; }
+        long long b=self.activeBlock;
+        NSUInteger length=[self length:b];
+        NSUInteger n=kpChunk(self.live.length,length,data.length-pos);
+        if (!n) { [self.gate unlock]; return NO; }
+        [self.live appendBytes:(const uint8_t *)data.bytes+pos length:n]; pos+=n;
+        NSData *complete=self.live.length==length?self.live:nil;
+        if (complete) {
+            [self.memory setObject:complete forKey:@(b) cost:length];
+            self.activeBlock=b+1; self.live=[NSMutableData data];
+        }
+        [self.gate broadcast]; [self.gate unlock];
+        if (complete) [self commit:complete block:b];
+    }
+    return YES;
+}
+- (long long)readAt:(long long)pos into:(char *)out count:(uint64_t)count cancelled:(BOOL (^)(void))cancelled {
+    long long b=pos/KPB,off=pos%KPB;
+    [self.gate lock];
+    BOOL active=self.activeBlock==b && self.transfer!=nil;
+    [self.gate unlock];
+    NSData *found=active?nil:[self cached:b];
+    [self.gate lock];
+    long long old=self.playBlock;
+    self.playBlock=b;
+    if (old<0 || b<old || b>old+1) {
+        self.cursor=b;
+        if (self.transfer && b!=self.activeBlock && b+1!=self.activeBlock) [self.transfer cancel];
+    }
+    [self.gate signal];
+    long long result=-1;
+    while (!self.stopped && !self.stale && !cancelled()) {
+        if (!found) found=[self.memory objectForKey:@(b)];
+        NSData *data=found?:((self.activeBlock==b)?self.live:nil);
+        size_t n=kpSlice(off,data.length,out,count,data.bytes);
+        if (n) { result=n; break; }
+        if (self.offline || self.failedBlock==b) {
+            if (self.offline) self.problem=@"此位置尚未缓存，请联网后重试。";
+            break;
+        }
+        self.demand=b;
+        if (self.transfer && self.activeBlock!=b && self.activeBlock+1!=b) [self.transfer cancel];
+        [self.gate signal];
+        [self.gate waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:.2]];
+    }
+    self.demand=-1; [self.gate unlock];
+    return result;
 }
 - (void)warm {
-    if (!self.persistent || self.offline) return;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        long long cursor=-1,previous=-1;
-        while (!self.stopped && !self.stale) @autoreleasepool {
-            long long start=self.playBlock;
-            if (cursor<start || llabs(start-previous)>2) cursor=start;
-            previous=start;
-            long long quota=kpQuota()/KPB;
-            long long available=self.total<=kpQuota()?quota:MAX(1,quota-32);
-            long long ahead=kpWindow()?MIN(kpWindow()/KPB,available):available;
-            if (cursor<0) cursor=start;
-            if (cursor*KPB>=self.total || cursor>=start+ahead) { [NSThread sleepForTimeInterval:0.5]; continue; }
-            if ([self exists:cursor] || [self block:cursor]) cursor++;
-            else [NSThread sleepForTimeInterval:2];
+    if (self.offline) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ [self pump]; });
+}
+- (void)pump {
+    int failures=0;
+    long long retryBlock=-1;
+    while (!self.stopped && !self.stale) @autoreleasepool {
+        [self.gate lock];
+        long long start=self.playBlock;
+        BOOL persist=self.persistent && !self.writeFailed;
+        long long end=kpEndBlock(MAX(0,start),self.total,kpWindow(),kpQuota(),persist);
+        long long b=self.demand>=0?self.demand:MAX(self.cursor,start);
+        if (start<0 || b>=end || self.failedBlock==b) {
+            [self.gate waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:.4]];
+            [self.gate unlock]; continue;
         }
-    });
+        if (self.activeBlock!=b) { self.live=nil; self.activeBlock=b; }
+        [self.gate unlock];
+        if ([self.memory objectForKey:@(b)] || (self.persistent && [self exists:b])) {
+            [self.gate lock]; BOOL wanted=self.demand==b; [self.gate unlock];
+            if (wanted && ![self cached:b]) {
+                // An unreadable or concurrently evicted block needs a fresh transfer.
+            } else {
+                [self.gate lock];
+                if (self.cursor<=b && self.playBlock==start) self.cursor=b+1;
+                if (self.demand==b) self.demand=-1;
+                [self.gate broadcast]; [self.gate unlock]; continue;
+            }
+        }
+        long long limit=kpBatchLimit(b,end,self.total);
+        for (long long i=b+1;i*KPB<limit;i++) {
+            if ([self.memory objectForKey:@(i)] || (persist && ([self exists:i] ||
+                [NSFileManager.defaultManager fileExistsAtPath:[self partial:i]]))) { limit=i*KPB; break; }
+        }
+        NSData *prefix=persist?[NSData dataWithContentsOfFile:[self partial:b]]:nil;
+        if (prefix.length>=[self length:b]) prefix=nil;
+        Fetch *op=[Fetch new]; op.pool=self.pool;
+        [self.gate lock];
+        if (self.stopped || (self.demand>=0 && self.demand!=b) || (self.playBlock!=start && self.cursor!=b)) {
+            [self.gate unlock]; continue;
+        }
+        if (self.live.length<prefix.length) self.live=prefix.mutableCopy;
+        if (!self.live) self.live=[NSMutableData data];
+        long long offset=b*KPB+self.live.length;
+        self.transfer=op;
+        [self.gate broadcast]; [self.gate unlock];
+        op.receive=^BOOL(Fetch *f,NSData *chunk){ return [self feed:chunk from:f]; };
+        [op fetch:self.url root:self.root auth:self.auth offset:offset bytes:limit-offset];
+        [self.gate lock];
+        long long next=self.activeBlock;
+        NSData *remainder=self.live;
+        self.transfer=nil;
+        if (!op.cancelled) self.cursor=next;
+        else if (self.demand>=0) self.cursor=self.demand;
+        if (retryBlock!=next || op.count>0) failures=0;
+        retryBlock=next;
+        if (op.ok || op.cancelled) failures=0;
+        else if (++failures>=3 || op.code==401 || op.code==403 || op.code==200) {
+            self.failedBlock=next;
+            if (!self.stale) self.problem=op.code==200?@"服务器忽略了 Range 请求。":@"视频读取中断，请检查连接后重试。";
+        }
+        [self.gate broadcast]; [self.gate unlock];
+        if (persist && remainder.length && !self.stale && (op.cancelled || self.stopped || !op.ok))
+            [[BlockStore shared] write:remainder path:[self partial:next]];
+        if (failures && failures<3) [NSThread sleepForTimeInterval:.15*failures];
+    }
+    [self.gate lock]; [self.gate broadcast]; [self.gate unlock];
+}
+// Indexing runs after the first demux, never changes the playback cursor and
+// normally reuses the header and tail blocks already fetched by the player.
+- (NSData *)indexBlock:(long long)b {
+    if (self.stopped || self.stale || b<0 || b*KPB>=self.total) return nil;
+    NSData *hit=[self cached:b];
+    if (hit || self.offline) return hit;
+    [self.gate lock];
+    BOOL overlap=self.transfer && b>=self.activeBlock && b<=self.activeBlock+1;
+    if (overlap) [self.gate waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+    [self.gate unlock];
+    hit=[self cached:b];
+    if (hit || self.stopped) return hit;
+    long long need=[self length:b];
+    Fetch *op=[self get:self.url at:b*KPB length:need];
+    if (!op.ok || op.body.length!=need || ![self check:op]) return nil;
+    [self commit:op.body block:b];
+    return op.body;
 }
 - (void)index {
-    if (!self.persistent) return;
+    if (!self.persistent || self.saved==self.total) return;
     NSString *ext=self.url.pathExtension.lowercaseString;
     BOOL mkv=[@[@"mkv",@"webm"] containsObject:ext];
     if (!mkv && ![@[@"mp4",@"mov",@"m4v"] containsObject:ext]) return;
@@ -280,7 +440,7 @@ static int kpSourceRead(void *ctx,int64_t pos,uint8_t *out,int count) {
     @autoreleasepool {
         Source *source=(__bridge Source *)ctx;
         long long block=pos/KPB, offset=pos%KPB;
-        NSData *d=[source block:block];
+        NSData *d=[source indexBlock:block];
         if (d.length<=offset) return -1;
         int n=(int)MIN(count,d.length-offset);
         [source.required addIndex:block];
@@ -299,12 +459,10 @@ static int64_t kpReadMedia(void *cookie,char *out,uint64_t size) {
         KPReader *r=(__bridge KPReader *)cookie; Source *s=r.source;
         if (r.cancelled || s.stopped) return -1;
         if (r.position>=s.total) return 0;
-        long long b=r.position/KPB,off=r.position%KPB;
-        NSData *bytes=[s block:b];
-        if (r.cancelled || bytes.length<=off) return -1;
-        size_t n=MIN(size,bytes.length-off);
-        memcpy(out,(const char *)bytes.bytes+off,n);
-        s.playBlock=b; r.position+=n; return n;
+        if (!size) return 0;
+        long long n=[s readAt:r.position into:out count:size cancelled:^BOOL{ return r.cancelled; }];
+        if (n>0) r.position+=n;
+        return n;
     }
 }
 static int64_t kpSeekMedia(void *cookie,int64_t pos) {

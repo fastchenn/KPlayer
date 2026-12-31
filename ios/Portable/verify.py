@@ -7,7 +7,14 @@ from pathlib import Path
 app = Path("Payload/KPlayer.app")
 info = plistlib.loads(Path("../Info.plist").read_bytes())
 info.update(CFBundleSupportedPlatforms=["iPhoneOS"], DTPlatformName="iphoneos",
-            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.0", CFBundleVersion="4")
+            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.1", CFBundleVersion="5")
+info["UIApplicationSceneManifest"] = {
+    "UIApplicationSupportsMultipleScenes": False,
+    "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
+        "UISceneConfigurationName": "KPlayer",
+        "UISceneDelegateClassName": "KPSceneDelegate"
+    }]}
+}
 (app / "Info.plist").write_bytes(plistlib.dumps(info))
 binary = (app / info["CFBundleExecutable"]).read_bytes()
 magic, cpu, subtype, kind, count, size = struct.unpack_from("<6I", binary)
@@ -31,10 +38,10 @@ icons = json.loads(Path('../Portable/material.json').read_text())
 for key in icons:
     png = (app / ('md_'+key+'.png')).read_bytes()
     assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',png[16:24]) == (96, 96), key
-for screen in ['_OBJC_CLASS_$_Home','_OBJC_CLASS_$_Browser','_OBJC_CLASS_$_Editor','_OBJC_CLASS_$_Episodes','_OBJC_CLASS_$_Watch','_mpv_stream_cb_add_ro','_ff_matroska_demuxer','_ass_renderer_init']:
+for screen in ['_OBJC_CLASS_$_KPSceneDelegate','_OBJC_CLASS_$_Home','_OBJC_CLASS_$_Browser','_OBJC_CLASS_$_Editor','_OBJC_CLASS_$_Episodes','_OBJC_CLASS_$_Watch','_mpv_stream_cb_add_ro','_ff_matroska_demuxer','_ass_renderer_init']:
     assert screen.encode() in binary,screen
 print(f'PASS: native screens and {len(icons)} Material icons')
-ipa = "KPlayer-iOS-0.3.0-preview.ipa"
+ipa = "KPlayer-iOS-0.3.1-preview.ipa"
 with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
     for p in sorted(app.iterdir()):
         z.write(p)

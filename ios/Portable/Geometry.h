@@ -23,3 +23,13 @@ static KPGeometry playerGeometry(double width, bool landscape, bool full) {
     g.optionsWidth=full?fmin(usable-144,g.wide?fmin(228,usable/2-88):228):usable-96;
     return g;
 }
+
+// The MoltenVK VO observes drawableSize at reconfig only. Keep a single
+// render target, scaling its centered, letterboxed content in Core Animation.
+typedef struct { double width,height,scale; } KPFit;
+static KPFit kpVideoFit(double cw,double ch,double aspect,double w,double h) {
+    if (!isfinite(aspect) || aspect<=0) aspect=cw/ch;
+    double fw=fmin(cw,ch*aspect),fh=fw/aspect;
+    double s=fmin(w/fw,h/fh);
+    return (KPFit){fw*s,fh*s,s};
+}

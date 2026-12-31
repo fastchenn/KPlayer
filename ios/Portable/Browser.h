@@ -16,13 +16,13 @@ static NSArray *demoEntries(NSURL *root,NSURL *folder,NSMutableDictionary *sizes
     return urls;
 }
 static void presentMedia(UIViewController *from,NSURL *url,NSURL *root,NSString *name,NSString *auth,NSString *key,
-                         NSArray *files,NSDictionary *sizes,BOOL demo,BOOL explicitResume) {
+                         NSArray *files,NSDictionary *sizes,NSDictionary *versions,BOOL demo,BOOL explicitResume) {
     if (root && !inside(url,root)) { notice(from,@"路径超出连接目录。"); return; }
     if (!kpMedia(url)) { notice(from,@"请选择媒体文件。可在播放器的字幕菜单导入字幕。"); return; }
     Watch *watch=[Watch new]; watch.url=url; watch.libraryID=key; watch.serverName=name;
-    watch.sizes=sizes; watch.demo=demo; watch.explicitResume=explicitResume; watch.demoFiles=demo?files:nil;
+    watch.sizes=sizes; watch.versions=versions; watch.demo=demo; watch.explicitResume=explicitResume; watch.demoFiles=demo?files:nil;
     if (root && !demo) {
-        Source *s=[Source new]; s.url=url; s.root=root; s.auth=auth; s.libraryID=key; s.siblings=files; watch.stream=s;
+        Source *s=[Source new]; s.url=url; s.root=root; s.auth=auth; s.libraryID=key; s.siblings=files; s.listedSize=[sizes[url] longLongValue]; s.versionHint=versions[url]; watch.stream=s;
     }
     UINavigationController *nav=[[PlayerNavigation alloc] initWithRootViewController:watch];
     [nav setNavigationBarHidden:YES animated:NO];
@@ -51,7 +51,7 @@ static NSArray *ordered(NSArray *files,BOOL descending) {
 @property(nonatomic,strong) UITextField *search;
 @property(nonatomic,strong) UILabel *count;
 @property(nonatomic,strong) NSArray<NSURL *> *files,*shown,*crumbs;
-@property(nonatomic,strong) NSDictionary *sizes;
+@property(nonatomic,strong) NSDictionary *sizes,*versions;
 @property(nonatomic) BOOL demo,loading,searching,descending;
 @property(nonatomic) NSInteger filter;
 @property(nonatomic) CGSize lastSize;
@@ -208,7 +208,7 @@ static NSArray *ordered(NSArray *files,BOOL descending) {
     [dir load:folder auth:self.auth done:^(NSArray *files,NSString *error) {
         Browser *b=weak; if (!b) return;
         b.loading=NO; if (![folder isEqual:b.folder]) { [b reload]; return; }
-        b.failure=error; b.sizes=request.sizes; b.files=ordered(files?:@[],b.descending);
+        b.failure=error; b.sizes=request.sizes; b.versions=request.versions; b.files=ordered(files?:@[],b.descending);
         [b updateFilter];
         if (b.focus) {
             NSUInteger idx=[b.shown indexOfObject:b.focus];
@@ -269,6 +269,6 @@ static NSArray *ordered(NSArray *files,BOOL descending) {
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES]; [self.view endEditing:YES]; NSURL *url=self.shown[ip.row];
     if (url.hasDirectoryPath) [self go:url];
-    else if (kpMedia(url)) presentMedia(self,url,self.root,self.libraryName,self.auth,self.key,self.files,self.sizes,self.demo,NO);
+    else if (kpMedia(url)) presentMedia(self,url,self.root,self.libraryName,self.auth,self.key,self.files,self.sizes,self.versions,self.demo,NO);
 }
 @end

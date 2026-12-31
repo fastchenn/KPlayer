@@ -8,8 +8,20 @@
     [self.navigationController setNeedsUpdateOfSupportedInterfaceOrientations];
     UIWindowSceneGeometryPreferencesIOS *preferences=[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
     [self.view.window.windowScene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *err) {
-        // Split-screen or a fixed device orientation can reject a request.
-        // The compact two-row layout still exposes every control.
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (self.closed) return;
+            [self.view setNeedsLayout];
+            if (self.fullscreen && self.view.bounds.size.width<self.view.bounds.size.height)
+                [self show:@"系统未允许横屏，已按当前窗口全屏显示"];
+        });
+    }];
+}
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [self resetGesture];
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        if (self.closed) return;
+        [self.view setNeedsLayout]; [self.view layoutIfNeeded];
     }];
 }
 - (void)expand {
@@ -31,7 +43,19 @@
     [super viewDidLoad]; self.view.backgroundColor=rgb(0x080D0B);
     self.temp=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     self.surface=[VideoSurface layer]; self.surface.opaque=YES;
-    if (!self.demo) [self.view.layer addSublayer:self.surface];
+    self.viewport=[CALayer layer]; self.viewport.masksToBounds=YES;
+    self.viewport.backgroundColor=UIColor.blackColor.CGColor;
+    if (!self.demo) {
+        [self.view.layer addSublayer:self.viewport];
+        [self.viewport addSublayer:self.surface];
+        // A stable back buffer avoids resizing the live Vulkan swapchain
+        // during rotation, stage-manager resizes, controls and keyboard changes.
+        CGSize pixels=UIScreen.mainScreen.nativeBounds.size;
+        CGFloat unit=MIN(120,MAX(72,ceil(MAX(pixels.width,pixels.height)/16)));
+        self.surface.bounds=box(0,0,unit*16,unit*9);
+        self.surface.contentsScale=1;
+        self.surface.drawableSize=self.surface.bounds.size;
+    }
     self.preview=tile(self.view,CGRectZero,nil,0); self.preview.hidden=!self.demo;
     self.header=tile(self.view,CGRectZero,nil,0); self.controls=tile(self.view,CGRectZero,nil,24);
     self.controls.layer.maskedCorners=kCALayerMinXMinYCorner|kCALayerMaxXMinYCorner;
@@ -118,8 +142,14 @@
     CGFloat bottom=H-inset.bottom-panelHeight;
     CGRect video=full?bounds:box(inset.left,top,w,bottom-top);
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    self.surface.frame=video; CGFloat scale=UIScreen.mainScreen.scale;
-    self.surface.contentsScale=scale; self.surface.drawableSize=CGSizeMake(video.size.width*scale,video.size.height*scale);
+    if (!self.demo && !self.closed && video.size.width>0 && video.size.height>0) {
+        self.viewport.frame=video;
+        CGSize canvas=self.surface.bounds.size;
+        double aspect=self.videoHeight>0?self.videoWidth/self.videoHeight:0;
+        KPFit fit=kpVideoFit(canvas.width,canvas.height,aspect,video.size.width,video.size.height);
+        self.surface.position=CGPointMake(video.size.width/2,video.size.height/2);
+        self.surface.affineTransform=CGAffineTransformMakeScale(fit.scale,fit.scale);
+    }
     self.header.frame=box(0,0,W,inset.top+64);
     self.controls.frame=box(0,bottom,W,panelHeight+inset.bottom);
     self.controls.layer.cornerRadius=full?0:24;
@@ -193,13 +223,23 @@
 }
 - (void)updateStatus {
     double now=CACurrentMediaTime();
-    if (now-self.sampleTime>=1) {
-        long long bytes=self.stream.received;
-        self.bytesPerSecond=(bytes-self.lastBytes)/MAX(.1,now-self.sampleTime);
-        self.lastBytes=bytes; self.sampleTime=now;
+    BOOL sample=now-self.sampleTime>=1;
+    if (sample) {
+        long long bytes=self.stream.received,disk=self.stream.diskRead;
+        self.bytesPerSecond=(bytes-self.lastBytes)/(now-self.sampleTime);
+        self.diskSpeed=(disk-self.lastDisk)/(now-self.sampleTime);
+        self.lastDisk=disk; self.lastBytes=bytes; self.sampleTime=now;
     }
     self.clock.text=displayTime(self.bar.now); self.endTime.text=displayTime(self.duration>0?self.duration:-1);
-    NSString *rate=[NSString stringWithFormat:@"缓存速度 %@/s",sizeLabel(@(self.bytesPerSecond))];
-    if (self.stream.persistent) rate=[rate stringByAppendingFormat:@" · 已存 %@%@",sizeLabel(@(self.stream.saved)),self.stream.total>0&&self.stream.total==self.stream.saved?@" · 全片已缓存":@""];
-    self.status.text=rate; [self updateFileInfo];
+    if (!self.stream) { self.status.text=@"本地文件"; return; }
+    if (!sample && self.status.text.length) return;
+    NSString *rate=[NSString stringWithFormat:@"下载 %@/s",sizeLabel(@(self.bytesPerSecond))];
+    if (self.diskSpeed>0) rate=[rate stringByAppendingFormat:@" · 读盘 %@/s",sizeLabel(@(self.diskSpeed))];
+    Source *s=self.stream;
+    NSString *cache=!s.persistent?@"仅内存缓冲":s.writeFailed?@"缓存写入失败":
+        s.saved==s.total && s.total>0?@"全片已缓存":
+        [NSString stringWithFormat:@"已存 %@%@",sizeLabel(@(s.saved)),s.unversioned?@"（无版本标记）":@""];
+    self.status.text=[rate stringByAppendingFormat:@"%@%@",self.fullscreen?@"\n":@" · ",cache];
+    self.status.adjustsFontSizeToFitWidth=YES; self.status.minimumScaleFactor=.72;
+    [self updateFileInfo];
 }

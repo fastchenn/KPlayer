@@ -96,7 +96,7 @@
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     if (!urls.firstObject) return;
-    dispatch_async(dispatch_get_main_queue(),^{ presentMedia(self,urls.firstObject,nil,@"本地文件",nil,nil,nil,nil,NO,NO); });
+    dispatch_async(dispatch_get_main_queue(),^{ presentMedia(self,urls.firstObject,nil,@"本地文件",nil,nil,nil,nil,nil,NO,NO); });
 }
 - (void)browse:(NSDictionary *)item focus:(NSURL *)focus play:(BOOL)play {
     if (!item) { notice(self,@"原连接已移除或修改。"); return; }
@@ -104,7 +104,7 @@
     NSString *key=item[@"key"],*auth=[item[@"basic"] boolValue]?readAuth(key):nil;
     if ([item[@"basic"] boolValue] && !auth) { notice(self,@"钥匙串不可用，请检查签名。"); return; }
     if (focus && !inside(focus,root)) { notice(self,@"路径超出连接目录。"); return; }
-    if (play) { presentMedia(self,focus,root,item[@"title"],auth,key,nil,nil,NO,YES); return; }
+    if (play) { presentMedia(self,focus,root,item[@"title"],auth,key,nil,nil,nil,NO,YES); return; }
     Browser *b=[Browser new]; b.root=root; b.folder=focus?focus.URLByDeletingLastPathComponent:root;
     b.key=key; b.auth=auth; b.focus=focus; b.demo=[item[@"demo"] boolValue]; b.libraryName=item[@"title"];
     [self.navigationController pushViewController:b animated:YES];
