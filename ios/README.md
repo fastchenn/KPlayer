@@ -8,7 +8,11 @@
 
 原包未签名，需自行签名安装。若要沿用原连接和观看记录，请保持与上次相同的签名团队和应用标识，保留原应用数据。
 
-[上一版 0.3.0 预发布页](https://github.com/fastchenn/KPlayer/releases/tag/ios-v0.3.0) · [Android 界面参照](https://github.com/fastchenn/KPlayer/tree/6718b91dca91f8c9316fcacc321089cd0a3eb03c/app/src/main/java/dev/davplayer/app/ui)
+[Android 界面参照](https://github.com/fastchenn/KPlayer/tree/6718b91dca91f8c9316fcacc321089cd0a3eb03c/app/src/main/java/dev/davplayer/app/ui)
+
+## 分支上的全屏布局更新
+
+全屏时，顶部信息栏和底部控制栏使用整个窗口宽度。返回图标、缓存状态、进度条和时间标记共用距屏幕两侧 16 点的视觉边界。文件名按状态文字的实际宽度分配空间。普通模式仍保留系统安全区。此项改动在上方 0.3.2 安装包构建之后提交。
 
 ## 体验新版
 

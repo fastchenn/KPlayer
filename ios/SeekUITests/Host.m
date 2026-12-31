@@ -27,10 +27,12 @@
     [super viewDidLayoutSubviews];
     CGRect frame=self.view.safeAreaLayoutGuide.layoutFrame;
     BOOL full=frame.size.width>frame.size.height;
-    KPGeometry g=playerGeometry(frame.size.width,full,full);
+    UIEdgeInsets safe=self.view.safeAreaInsets;
+    KPPanelEdges edges=kpPanelEdges(self.view.bounds.size.width,safe.left,safe.right,full);
+    KPGeometry g=playerGeometry(edges.width,full,full);
     self.output.frame=CGRectMake(CGRectGetMinX(frame)+20,CGRectGetMinY(frame)+10,200,40);
-    self.panel.frame=CGRectMake(CGRectGetMinX(frame),CGRectGetMaxY(frame)-g.panelHeight,frame.size.width,g.panelHeight);
-    self.bar.frame=CGRectMake(g.padding,kpSeekBarTop(g,full),frame.size.width-2*g.padding,44);
+    self.panel.frame=CGRectMake(0,CGRectGetMaxY(frame)-g.panelHeight,self.view.bounds.size.width,g.panelHeight);
+    self.bar.frame=CGRectMake(edges.trackLeft,kpSeekBarTop(g,full),edges.trackWidth,44);
 }
 - (void)slide {
     self.commits++;

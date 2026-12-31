@@ -132,13 +132,25 @@
         b.titleLabel.font=font(14,UIFontWeightMedium); b.titleLabel.adjustsFontSizeToFitWidth=YES;
     }
 }
+- (void)alignFullscreenHeader {
+    if (!self.fullscreen || !self.fullscreenTitle) return;
+    // Give the filename all remaining space instead of reserving 44% of
+    // the screen for even the shortest status string.
+    CGRect row=self.topInfo.frame;
+    KPPanelEdges edges=kpPanelEdges(self.header.bounds.size.width,0,0,true);
+    CGSize measured=[self.status sizeThatFits:CGSizeMake(CGFLOAT_MAX,64)];
+    KPHeader header=kpHeader(edges,measured.width);
+    self.status.frame=box(header.statusLeft,row.origin.y,header.statusWidth,64);
+    self.fullscreenTitle.frame=box(48,0,header.titleWidth,64);
+}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds; UIEdgeInsets inset=self.view.safeAreaInsets;
     CGFloat W=bounds.size.width,H=bounds.size.height,w=W-inset.left-inset.right;
     BOOL full=self.fullscreen,land=W>H,compact=full||land;
-    KPGeometry geometry=playerGeometry(w,land,full);
-    CGFloat padding=geometry.padding,inner=w-2*padding;
+    KPPanelEdges edges=kpPanelEdges(W,inset.left,inset.right,full);
+    KPGeometry geometry=playerGeometry(edges.width,land,full);
+    CGFloat left=edges.actionsLeft,right=edges.actionsRight,inner=right-left;
     CGFloat panelHeight=geometry.panelHeight;
     CGFloat top=full?0:inset.top+64;
     if (!full) panelHeight=MIN(panelHeight,H-inset.bottom-top-40);
@@ -164,17 +176,17 @@
     self.toast.frame=box(inset.left+22,CGRectGetMidY(video)-36,w-44,64);
     self.retry.frame=box(W/2-48,CGRectGetMidY(video)+30,96,40);
     self.gestureLabel.frame=box(inset.left,inset.top+36,w,30);
-    self.topInfo.frame=box(inset.left,inset.top,w,64); wipe(self.topInfo);
+    self.topInfo.frame=full?box(left,inset.top,inner,64):box(inset.left,inset.top,w,64);
+    wipe(self.topInfo); self.fullscreenTitle=nil;
     __weak Watch *weak=self;
-    iconButton(self.topInfo,box(4,8,48,48),@"arrow_back",24,mint(),full?@"退出全屏":@"返回目录",^{
+    iconButton(self.topInfo,box(full?0:4,8,48,48),@"arrow_back",24,mint(),full?@"退出全屏":@"返回目录",^{
         if (weak.fullscreen) [weak expand]; else [weak close];
     });
-    if (full) label(self.topInfo,self.url.lastPathComponent,15,0,UIColor.whiteColor,box(56,0,w*.56-58,64));
+    if (full) self.fullscreenTitle=label(self.topInfo,self.url.lastPathComponent,15,0,UIColor.whiteColor,CGRectZero);
     else {
         label(self.topInfo,self.url.lastPathComponent,15,0,UIColor.whiteColor,box(64,10,w-132,25));
         caption(self.topInfo,self.serverName,11,box(64,35,w-132,18)); rightTag(self.topInfo,@"mpv",mint(),w-16,21);
     }
-    CGFloat left=inset.left+padding,right=left+inner;
     self.meta.hidden=compact;
     if (!compact) {
         wipe(self.meta); self.meta.frame=box(left,22,inner,49);
@@ -183,13 +195,16 @@
         self.fileInfo=caption(self.meta,@"",11,box(0,30,inner,18)); [self updateFileInfo];
     }
     CGFloat progress=geometry.progress;
-    self.bar.frame=box(left,kpSeekBarTop(geometry,full),inner,44); [self.bar setNeedsDisplay];
+    self.bar.frame=box(edges.trackLeft,kpSeekBarTop(geometry,full),edges.trackWidth,44); [self.bar setNeedsDisplay];
     CGFloat timers=progress+(full?28:36);
-    self.clock.frame=box(left,timers,inner/2,16); self.endTime.frame=box(left+inner/2,timers,inner/2,16);
+    CGFloat half=(edges.contentRight-edges.contentLeft)/2;
+    self.clock.frame=box(edges.contentLeft,timers,half,16);
+    self.endTime.frame=box(edges.contentRight-half,timers,half,16);
     UIView *dest=full?self.header:self.controls;
     if (self.status.superview!=dest) [dest addSubview:self.status];
     self.status.textAlignment=full?NSTextAlignmentRight:NSTextAlignmentLeft;
-    self.status.frame=full?box(inset.left+w*.56,inset.top,w*.44-16,64):box(left,timers+4+16,inner,land?16:28);
+    if (full) [self alignFullscreenHeader];
+    else self.status.frame=box(left,timers+4+16,inner,land?16:28);
     CGFloat cy=geometry.transportCenter;
     CGFloat d=geometry.diameter,DX=geometry.jumpOffset;
     self.toggle.frame=box(W/2-d/2,cy-d/2,d,d); self.toggle.layer.cornerRadius=d/2;
@@ -234,7 +249,7 @@
         self.lastDisk=disk; self.lastBytes=bytes; self.sampleTime=now;
     }
     self.clock.text=displayTime(self.bar.now); self.endTime.text=displayTime(self.duration>0?self.duration:-1);
-    if (!self.stream) { self.status.text=@"本地文件"; return; }
+    if (!self.stream) { self.status.text=@"本地文件"; [self alignFullscreenHeader]; return; }
     if (!sample && self.status.text.length) return;
     NSString *rate=[NSString stringWithFormat:@"下载 %@/s",sizeLabel(@(self.bytesPerSecond))];
     if (self.diskSpeed>0) rate=[rate stringByAppendingFormat:@" · 读盘 %@/s",sizeLabel(@(self.diskSpeed))];
@@ -243,6 +258,7 @@
         s.saved==s.total && s.total>0?@"全片已缓存":
         [NSString stringWithFormat:@"已存 %@%@",sizeLabel(@(s.saved)),s.unversioned?@"（无版本标记）":@""];
     self.status.text=[rate stringByAppendingFormat:@"%@%@",self.fullscreen?@"\n":@" · ",cache];
+    [self alignFullscreenHeader];
     self.status.adjustsFontSizeToFitWidth=YES; self.status.minimumScaleFactor=.72;
     [self updateFileInfo];
 }

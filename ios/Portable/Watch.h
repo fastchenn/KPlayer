@@ -48,7 +48,7 @@ static NSString *kpTime(double seconds) {
 @property(nonatomic,copy) NSString *serverName;
 @property(nonatomic,strong) UIView *header,*meta,*preview,*topInfo,*divider;
 @property(nonatomic,strong) UIButton *rewindButton,*advanceButton,*expandButton,*lockButton,*audio,*retry;
-@property(nonatomic,strong) UILabel *endTime,*fileInfo,*gestureLabel;
+@property(nonatomic,strong) UILabel *endTime,*fileInfo,*gestureLabel,*fullscreenTitle;
 @property(nonatomic,strong) CAGradientLayer *topShade,*bottomShade;
 @property(nonatomic) BOOL demo,explicitResume,fullscreen,locked,boosting;
 @property(nonatomic) UIInterfaceOrientation originalOrientation;

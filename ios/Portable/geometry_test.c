@@ -2,16 +2,39 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void) {
+    int sides[][2]={{0,0},{44,44},{59,59},{62,62},{59,0},{0,59}};
+    int tested=0;
+    for (int w=320;w<=1366;w++) for (int i=0;i<6;i++) {
+        int l=sides[i][0],r=sides[i][1];
+        KPPanelEdges e=kpPanelEdges(w,l,r,true);
+        assert(e.origin==0 && e.width==w && e.actionsLeft==w-e.actionsRight);
+        assert(e.contentLeft==16 && e.contentRight==w-16);
+        assert(e.trackLeft+2==e.actionsLeft+12);
+        assert(e.trackLeft+e.trackWidth-2==e.actionsRight-12);
+        for (int k=0;k<=1200;k+=60) {
+            KPHeader h=kpHeader(e,k);
+            assert(h.titleWidth>0 && h.statusWidth>0);
+            assert(fabs(e.actionsLeft+48+h.titleWidth+12-h.statusLeft)<1e-7);
+            assert(fabs(h.statusLeft+h.statusWidth-e.contentRight)<1e-7);
+        }
+        KPPanelEdges normal=kpPanelEdges(w,l,r,false);
+        assert(normal.origin==l && normal.width==w-l-r);
+        assert(normal.trackLeft==l+kpPanelPadding(normal.width,false));
+        assert(normal.trackWidth==normal.width-2*kpPanelPadding(normal.width,false));
+        tested++;
+    }
+    printf("PASS: %d edge alignments, with symmetric and asymmetric safe areas\n",tested);
     for (int w=320; w<=1366; w++) {
         for (int l=0; l<2; l++) for (int f=0; f<2; f++) {
             KPGeometry g=playerGeometry(w,l,f);
             double inner=w-2*g.padding;
+            double track=kpPanelEdges(w,0,0,f).trackWidth;
             double top=kpSeekBarTop(g,f);
             assert(top>=0 && top+44<=g.transportCenter-24 && top+44<=g.optionsTop);
-            assert(kpSeekTime(-5,inner,120)==0 && kpSeekTime(inner+6,inner,120)==120);
+            assert(kpSeekTime(-5,track,120)==0 && kpSeekTime(track+6,track,120)==120);
             for (int i=0;i<=10;i++) {
-                double x=2+(inner-4)*i/10.0;
-                assert(fabs(kpSeekTime(x,inner,7200)-720*i)<1e-7);
+                double x=2+(track-4)*i/10.0;
+                assert(fabs(kpSeekTime(x,track,7200)-720*i)<1e-7);
             }
             double left=inner/2-g.jumpOffset-24;
             double right=inner-left;
