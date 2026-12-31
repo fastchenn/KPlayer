@@ -32,6 +32,7 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *lengths;
 @property(nonatomic,strong) NSMutableOrderedSet<NSString *> *oldest;
 @property(nonatomic) long long bytes;
+@property(atomic) NSUInteger changes;
 @end
 @implementation BlockStore
 + (instancetype)shared {
@@ -56,7 +57,7 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 - (void)drop:(NSString *)p {
     if (!self.lengths[p]) return;
     if (![NSFileManager.defaultManager removeItemAtPath:p error:NULL] && [NSFileManager.defaultManager fileExistsAtPath:p]) return;
-    self.bytes-=self.lengths[p].longLongValue; [self.lengths removeObjectForKey:p]; [self.oldest removeObject:p];
+    self.changes++; self.bytes-=self.lengths[p].longLongValue; [self.lengths removeObjectForKey:p]; [self.oldest removeObject:p];
 }
 - (void)clearPrefix:(NSString *)prefix {
     @synchronized(self) {
@@ -87,7 +88,7 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
         }
         [NSFileManager.defaultManager createDirectoryAtPath:p.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
         if (![body writeToFile:p options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:NULL]) return NO;
-        self.bytes+=body.length; self.lengths[p]=@(body.length); [self.oldest addObject:p]; return YES;
+        self.changes++; self.bytes+=body.length; self.lengths[p]=@(body.length); [self.oldest addObject:p]; return YES;
     }
 }
 @end
@@ -116,6 +117,10 @@ static long long kpWindow(void) { return [defaults() integerForKey:@"window"]*KP
 @property(atomic,strong) NSArray<NSArray<NSNumber *> *> *bars;
 @property(atomic) long long saved,received;
 @property(atomic) BOOL updating;
+@property(nonatomic) long long activeEnd;
+@property(atomic) NSUInteger lastChanges;
+@property(atomic) BOOL indexReady;
+@property(nonatomic) BOOL measured;
 @property(nonatomic,strong) NSArray<NSURL *> *siblings;
 @property(nonatomic,strong) NSString *token;
 @end
@@ -198,7 +203,7 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     if (enabled) {
         if (old && ![version isEqual:old[@"version"]]) [[BlockStore shared] clearPrefix:base];
         [NSFileManager.defaultManager createDirectoryAtPath:self.folder withIntermediateDirectories:YES attributes:nil error:NULL];
-        if (known && [version isEqual:old[@"version"]]) self.tag=old[@"http"];
+        if (known && !self.tag.length && [version isEqual:old[@"version"]]) self.tag=old[@"http"];
         self.manifest=@{@"size":@(self.total),@"version":version,@"validator":validator?:@""};
         [self saveManifest];
     }
@@ -355,7 +360,7 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
         if (self.live.length<prefix.length) self.live=prefix.mutableCopy;
         if (!self.live) self.live=[NSMutableData data];
         long long offset=b*KPB+self.live.length;
-        self.transfer=op;
+        self.activeEnd=limit; self.transfer=op;
         [self.gate broadcast]; [self.gate unlock];
         op.receive=^BOOL(Fetch *f,NSData *chunk){ return [self feed:chunk from:f]; };
         [op fetch:self.url root:self.root auth:self.auth offset:offset bytes:limit-offset];
@@ -386,11 +391,15 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     NSData *hit=[self cached:b];
     if (hit || self.offline) return hit;
     [self.gate lock];
-    BOOL overlap=self.transfer && b>=self.activeBlock && b<=self.activeBlock+1;
-    if (overlap) [self.gate waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+    // Do not start a competing GET for the prefix that the foreground
+    // transfer is already delivering. This also covers the next block.
+    while (!self.stopped && !self.stale && self.transfer && !self.transfer.cancelled &&
+           b>=self.activeBlock && b*KPB<self.activeEnd) {
+        [self.gate wait];
+    }
     [self.gate unlock];
     hit=[self cached:b];
-    if (hit || self.stopped) return hit;
+    if (hit || self.stopped || self.stale) return hit;
     long long need=[self length:b];
     Fetch *op=[self get:self.url at:b*KPB length:need];
     if (!op.ok || op.body.length!=need || ![self check:op]) return nil;
@@ -406,13 +415,17 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         KPInput input={(__bridge void *)self,self.total,0,32*1024*1024,kpSourceRead};
         KPIndex result=kpBuildIndex(&input,mkv);
-        @synchronized(self) { self->_timeline=result; }
+        @synchronized(self) { self->_timeline=result; self.indexReady=YES; }
     });
 }
 - (void)snapshot {
-    if (self.updating || !self.persistent || self.stopped) return;
+    if (self.updating || !self.persistent || self.stopped || self.saved==self.total) return;
     self.updating=YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        BlockStore *store=[BlockStore shared];
+        NSUInteger revision=store.changes;
+        BOOL indexed=self.indexReady;
+        if (self.measured && self.lastChanges==revision && !indexed) { self.updating=NO; return; }
         int count=(int)((self.total+KPB-1)/KPB);
         uint32_t *missing=calloc(count+1,sizeof(uint32_t));
         if (!missing) { self.updating=NO; return; }
@@ -442,7 +455,9 @@ static int kpSourceRead(void *,int64_t,uint8_t *,int);
                 else [bars addObject:@[@(x.from),@(x.to)]];
             }
         }
-        free(missing); self.saved=saved; self.bars=bars; self.updating=NO;
+        free(missing); self.saved=saved; self.bars=bars;
+        if (indexed) self.indexReady=NO;
+        self.lastChanges=revision; self.measured=YES; self.updating=NO;
     });
 }
 #endif

@@ -25,6 +25,10 @@ static void check(void) {
     Source *s=openFilm(@"film",NO);
     long long pos=getBytes(s,0);
     assert(s.received<KPB);
+    // Request the container header while the server is still withholding
+    // the rest of the first block. The server asserts one request in total.
+    NSData *header=[s indexBlock:0];
+    assert(header.length==KPB && ((const unsigned char *)header.bytes)[1101]==1101%251);
     while (pos<size) @autoreleasepool { pos+=getBytes(s,pos); }
     for (int i=0;i<100 && ![s exists:6];i++) [NSThread sleepForTimeInterval:.02];
     assert([s exists:6] && !s.writeFailed && s.received==size);
