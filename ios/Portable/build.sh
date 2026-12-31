@@ -25,4 +25,4 @@ bash ios/Portable/icons.sh "$app"
 file "$app/KPlayer"
 cd ios/build
 python3 ../Portable/verify.py
-shasum -a 256 KPlayer-iOS-0.3.1-preview.ipa | tee SHA256SUMS.txt
+shasum -a 256 KPlayer-iOS-0.3.2-preview.ipa | tee SHA256SUMS.txt

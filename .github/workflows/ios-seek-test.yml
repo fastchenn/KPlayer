@@ -1,0 +1,30 @@
+name: iOS progress bar interactions
+on:
+  push:
+    branches: [ios/unsigned-preview]
+    paths:
+      - 'ios/Portable/WhiteBar.h'
+      - 'ios/Portable/Geometry.h'
+      - 'ios/SeekUITests/**'
+      - '.github/workflows/ios-seek-test.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Boot an iPhone and run UIKit tap and drag tests
+        working-directory: ios/SeekUITests
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          set -euo pipefail
+          id=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; devices=json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime,batch in reversed(list(devices.items())) if ".iOS-" in runtime for d in batch if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$id" || xcrun simctl bootstatus "$id"
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild test -project SeekCheck.xcodeproj -scheme SeekCheck -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO

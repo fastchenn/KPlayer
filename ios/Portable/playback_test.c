@@ -1,4 +1,5 @@
 // Headless host regression. Use the same URI scheme and seek commands as iOS.
+#include "Geometry.h"
 #include <mpv/client.h>
 #include <mpv/stream_cb.h>
 #include <assert.h>
@@ -52,7 +53,11 @@ int main(int argc,char **argv) {
     const char *sub[]={"sub-add",argv[2],"select","test",NULL};
     assert(mpv_command(m,sub)>=0);
     for (int i=0;i<3;i++) {
-        const char *at=i==0?"8":i==1?"2":"6";
+        double width=i==1?748:346;
+        double fraction=i==0?2./3.:i==1?1./6.:.5;
+        double goal=kpSeekTime(2+(width-4)*fraction,width,12);
+        assert(fabs(goal-(i==0?8:i==1?2:6))<0.001);
+        char at[32]; snprintf(at,sizeof at,"%.3f",goal);
         const char *seek[]={"seek",at,"absolute+exact",NULL};
         assert(mpv_command_async(m,0,seek)>=0);
         wait_event(m,MPV_EVENT_SEEK); wait_event(m,MPV_EVENT_PLAYBACK_RESTART);

@@ -9,7 +9,7 @@ typedef struct {
     double jumpOffset, optionsTop, optionsWidth;
     bool wide;
 } KPGeometry;
-static KPGeometry playerGeometry(double width, bool landscape, bool full) {
+static inline KPGeometry playerGeometry(double width, bool landscape, bool full) {
     KPGeometry g={0};
     g.padding=full?20:(width<360?12:24);
     double usable=width-2*g.padding;
@@ -27,9 +27,19 @@ static KPGeometry playerGeometry(double width, bool landscape, bool full) {
 // The MoltenVK VO observes drawableSize at reconfig only. Keep a single
 // render target, scaling its centered, letterboxed content in Core Animation.
 typedef struct { double width,height,scale; } KPFit;
-static KPFit kpVideoFit(double cw,double ch,double aspect,double w,double h) {
+static inline KPFit kpVideoFit(double cw,double ch,double aspect,double w,double h) {
     if (!isfinite(aspect) || aspect<=0) aspect=cw/ch;
     double fw=fmin(cw,ch*aspect),fh=fw/aspect;
     double s=fmin(w/fw,h/fh);
     return (KPFit){fw*s,fh*s,s};
+}
+
+// The track has two points of inset at each end. Match the paint coordinates,
+// including for drags that finish outside the bar.
+static inline double kpSeekTime(double x,double width,double duration) {
+    if (width<=4 || duration<=0 || !isfinite(x) || !isfinite(duration)) return 0;
+    return duration*fmin(1,fmax(0,(x-2)/(width-4)));
+}
+static inline double kpSeekBarTop(KPGeometry g,bool full) {
+    return fmax(0,g.progress+(full?14:18)-22);
 }

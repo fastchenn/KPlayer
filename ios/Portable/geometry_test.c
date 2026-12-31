@@ -6,6 +6,13 @@ int main(void) {
         for (int l=0; l<2; l++) for (int f=0; f<2; f++) {
             KPGeometry g=playerGeometry(w,l,f);
             double inner=w-2*g.padding;
+            double top=kpSeekBarTop(g,f);
+            assert(top>=0 && top+44<=g.transportCenter-24 && top+44<=g.optionsTop);
+            assert(kpSeekTime(-5,inner,120)==0 && kpSeekTime(inner+6,inner,120)==120);
+            for (int i=0;i<=10;i++) {
+                double x=2+(inner-4)*i/10.0;
+                assert(fabs(kpSeekTime(x,inner,7200)-720*i)<1e-7);
+            }
             double left=inner/2-g.jumpOffset-24;
             double right=inner-left;
             assert(g.optionsWidth>=3*40);
@@ -20,6 +27,8 @@ int main(void) {
             else assert(g.transportCenter+24<=g.optionsTop);
         }
     }
+    assert(kpSeekTime(11,2,12)==0 && kpSeekTime(230,411,0)==0);
+    puts("PASS: seek track endpoints, ten-percent intervals, out-of-bounds releases and control clearance");
     double aspects[]={16./9.,9./16.,2.39,4./3.,1.,.5};
     int dims[][2]={{390,320},{844,390},{390,844},{320,138},{1024,1366},{1366,1024}};
     for (int i=0;i<6;i++) for (int j=0;j<6;j++) {

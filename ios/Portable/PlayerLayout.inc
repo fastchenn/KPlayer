@@ -67,7 +67,10 @@
     self.endTime=caption(self.controls,@"--:--",11,CGRectZero); self.endTime.textAlignment=NSTextAlignmentRight;
     self.status=label(self.controls,@"缓存速度 0 B/s",11,0,UIColor.whiteColor,CGRectZero);
     self.status.numberOfLines=2;
-    self.bar=[WhiteBar new]; self.bar.source=self.stream; self.bar.backgroundColor=UIColor.clearColor;
+    self.bar=[WhiteBar new]; self.bar.trackColor=kpOutline(); self.bar.tintColor=mint(); self.bar.backgroundColor=UIColor.clearColor;
+    self.bar.accessibilityIdentifier=@"playbackProgress";
+    self.bar.isAccessibilityElement=YES; self.bar.accessibilityLabel=@"播放进度";
+    [self.bar addTarget:self action:@selector(previewPosition) forControlEvents:UIControlEventEditingChanged];
     [self.bar addTarget:self action:@selector(slide) forControlEvents:UIControlEventValueChanged]; [self.controls addSubview:self.bar];
     self.divider=tile(self.controls,CGRectZero,rule(),0);
     __weak Watch *weak=self; UIView *p=self.controls;
@@ -180,7 +183,7 @@
         self.fileInfo=caption(self.meta,@"",11,box(0,30,inner,18)); [self updateFileInfo];
     }
     CGFloat progress=geometry.progress;
-    self.bar.frame=box(left,progress,inner,full?28:36); [self.bar setNeedsDisplay];
+    self.bar.frame=box(left,kpSeekBarTop(geometry,full),inner,44); [self.bar setNeedsDisplay];
     CGFloat timers=progress+(full?28:36);
     self.clock.frame=box(left,timers,inner/2,16); self.endTime.frame=box(left+inner/2,timers,inner/2,16);
     UIView *dest=full?self.header:self.controls;
@@ -216,7 +219,7 @@
     for (UIButton *b in @[self.toggle,self.speed,self.audio,self.tracks,self.advanceButton,self.rewindButton]) {
         b.enabled=ready; b.alpha=ready?1:.38;
     }
-    self.bar.enabled=ready && self.duration>0;
+    self.bar.duration=self.duration; self.bar.enabled=ready && self.duration>0;
     self.episodes.enabled=self.demo||self.stream; self.episodes.alpha=self.episodes.enabled?1:.38;
     [self.toggle setImage:md(self.paused||self.ended||!ready?@"play_arrow":@"pause",30) forState:UIControlStateNormal];
     self.toggle.accessibilityLabel=self.paused||self.ended?@"播放":@"暂停";

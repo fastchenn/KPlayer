@@ -7,7 +7,7 @@ from pathlib import Path
 app = Path("Payload/KPlayer.app")
 info = plistlib.loads(Path("../Info.plist").read_bytes())
 info.update(CFBundleSupportedPlatforms=["iPhoneOS"], DTPlatformName="iphoneos",
-            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.1", CFBundleVersion="5")
+            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.2", CFBundleVersion="6")
 info["UIApplicationSceneManifest"] = {
     "UIApplicationSupportsMultipleScenes": False,
     "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
@@ -40,8 +40,11 @@ for key in icons:
     assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',png[16:24]) == (96, 96), key
 for screen in ['_OBJC_CLASS_$_KPSceneDelegate','_OBJC_CLASS_$_Home','_OBJC_CLASS_$_Browser','_OBJC_CLASS_$_Editor','_OBJC_CLASS_$_Episodes','_OBJC_CLASS_$_Watch','_mpv_stream_cb_add_ro','_ff_matroska_demuxer','_ass_renderer_init']:
     assert screen.encode() in binary,screen
+for action in ("beginTrackingWithTouch:", "continueTrackingWithTouch:", "endTrackingWithTouch:"):
+    assert (action+"withEvent:").encode() in binary,action
+print("PASS: UIKit progress bar tracking selectors")
 print(f'PASS: native screens and {len(icons)} Material icons')
-ipa = "KPlayer-iOS-0.3.1-preview.ipa"
+ipa = "KPlayer-iOS-0.3.2-preview.ipa"
 with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
     for p in sorted(app.iterdir()):
         z.write(p)

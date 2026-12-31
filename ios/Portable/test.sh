@@ -9,7 +9,7 @@ cc -Wall -O2 test.c -o /tmp/kptest -lavformat -lavcodec -lavutil -lm
 ffmpeg -v error -f lavfi -i testsrc2=size=200x120:rate=12 -f lavfi -i anullsrc -t 12 -c:v libx264 -g 12 -c:a aac -movflags faststart -y /tmp/kp.mp4
 ffmpeg -v error -i /tmp/kp.mp4 -c copy -y /tmp/kp.mkv
 /tmp/kptest /tmp/kp.mp4 /tmp/kp.mkv
-cc -O2 -Wall playback_test.c -o /tmp/kp-play -lmpv
+cc -O2 -Wall playback_test.c -o /tmp/kp-play -lmpv -lm
 printf '1\n00:00:00,000 --> 00:00:11,000\nKPlayer字幕\n\n' >/tmp/kp.srt
 printf 'WEBVTT\n\n00:00:00.000 --> 00:00:11.000\nKPlayer字幕\n\n' >/tmp/kp.vtt
 ffmpeg -loglevel error -i /tmp/kp.srt -y /tmp/kp.ass

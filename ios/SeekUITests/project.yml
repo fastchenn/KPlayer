@@ -1,0 +1,37 @@
+name: SeekCheck
+options:
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Host:
+    type: application
+    platform: iOS
+    sources: [Host.m]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.davplayer.seekcheck
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  SeekUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SeekTests.swift]
+    dependencies:
+      - target: Host
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.davplayer.seekcheck.tests
+        TEST_TARGET_NAME: Host
+schemes:
+  SeekCheck:
+    build:
+      targets:
+        Host: all
+        SeekUITests: [test]
+    test:
+      targets: [SeekUITests]

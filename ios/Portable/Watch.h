@@ -22,38 +22,7 @@ static NSString *kpTime(double seconds) {
 - (void)setDrawableSize:(CGSize)s { if (s.width>1 && s.height>1) [super setDrawableSize:s]; }
 @end
 
-@interface WhiteBar : UIControl
-@property(nonatomic) double duration,now;
-@property(nonatomic,strong) Source *source;
-@end
-@implementation WhiteBar
-- (void)drawRect:(CGRect)rect {
-    CGFloat w=self.bounds.size.width-4,y=self.bounds.size.height/2;
-    [kpOutline() setFill]; [[UIBezierPath bezierPathWithRoundedRect:box(2,y-3,w,6) cornerRadius:3] fill];
-    if (self.duration>0) {
-        [[UIColor.whiteColor colorWithAlphaComponent:.65] setFill];
-        if (self.source.total && self.source.total==self.source.saved) UIRectFill(box(2,y-3,w,6));
-        else for (NSArray *r in self.source.bars) {
-            double start=[r[0] doubleValue]/self.duration,end=MIN(1,[r[1] doubleValue]/self.duration);
-            if (end>start) UIRectFill(box(2+start*w,y-3,(end-start)*w,6));
-        }
-    }
-    [[mint() colorWithAlphaComponent:self.enabled?1:.38] setFill];
-    CGFloat x=self.duration>0?w*MIN(1,MAX(0,self.now/self.duration)):0;
-    UIRectFill(box(2,y-1,x,2));
-    [[UIBezierPath bezierPathWithRoundedRect:box(.5+x,y-10,3,20) cornerRadius:1.5] fill];
-}
-- (void)move:(UITouch *)touch {
-    self.now=self.duration*MIN(1,MAX(0,([touch locationInView:self].x-2)/MAX(1,self.bounds.size.width-4)));
-    [self setNeedsDisplay];
-}
-- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event { [self move:touch]; return YES; }
-- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event { [self move:touch]; return YES; }
-- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event {
-    if (touch) { [self move:touch]; [self sendActionsForControlEvents:UIControlEventValueChanged]; }
-}
-@end
-
+#import "WhiteBar.h"
 #import "Episodes.h"
 @interface Watch : UIViewController <UIDocumentPickerDelegate,UIGestureRecognizerDelegate> {
     mpv_handle *_mpv;
@@ -72,6 +41,8 @@ static NSString *kpTime(double seconds) {
 @property(nonatomic) BOOL scoped,closed,loaded,paused,swiping,ended;
 @property(nonatomic) double position,duration,swipeStart,rate,lastTouch,toastUntil;
 @property(nonatomic) int ticks;
+@property(nonatomic) uint64_t seekSerial;
+@property(nonatomic) double seekTarget,seekDeadline;
 @property(nonatomic,strong) NSDictionary *sizes,*versions;
 @property(nonatomic,strong) NSArray *demoFiles;
 @property(nonatomic,copy) NSString *serverName;
@@ -154,6 +125,11 @@ static NSString *kpTime(double seconds) {
     for (int i=0;i<128;i++) {
         mpv_event *ev=mpv_wait_event(_mpv,0);
         if (ev->event_id==MPV_EVENT_NONE) break;
+        if (ev->event_id==MPV_EVENT_COMMAND_REPLY && ev->reply_userdata &&
+            ev->reply_userdata==self.seekSerial && ev->error<0) {
+            self.seekDeadline=0;
+            [self show:@"无法跳转到该位置"];
+        }
         if (ev->event_id==MPV_EVENT_FILE_LOADED) {
             self.loaded=YES; self.toast.hidden=YES; self.lastTouch=now;
             [self updateState]; [self menus]; [self.stream index]; [self subtitles];
@@ -189,7 +165,11 @@ static NSString *kpTime(double seconds) {
     if (self.fullscreen && !self.presentedViewController && (self.locked||!self.paused) && !self.swiping && !self.bar.tracking && now-self.lastTouch>4 && !self.controls.hidden) [self visible:NO];
     if (self.ticks++%8==0) [self.stream snapshot];
     if (self.ticks%28==0) [self record];
-    if (!self.swiping && !self.bar.tracking) self.bar.now=self.position;
+    // Ignore already queued time-pos samples while the decoder is seeking.
+    if (fabs(self.position-self.seekTarget)<1 || now>=self.seekDeadline) self.seekDeadline=0;
+    if (!self.swiping && !self.bar.tracking) self.bar.now=self.seekDeadline?self.seekTarget:self.position;
+    self.bar.ranges=self.stream.bars;
+    self.bar.fullyCached=self.stream.total>0 && self.stream.total==self.stream.saved;
     self.bar.duration=self.duration;
     [self.bar setNeedsDisplay];
     [self updateStatus];
@@ -220,9 +200,20 @@ static NSString *kpTime(double seconds) {
 }
 - (void)seek:(double)t {
     if (!self.loaded || !_mpv || self.duration<=0) return;
-    NSString *target=[NSString stringWithFormat:@"%.3f",MAX(0,MIN(t,self.duration-0.05))];
-    const char *cmd[]={"seek",target.UTF8String,"absolute+exact",NULL}; mpv_command_async(_mpv,0,cmd);
     self.lastTouch=CACurrentMediaTime();
+    self.seekTarget=MAX(0,MIN(t,self.duration-0.05));
+    NSString *target=[NSString stringWithFormat:@"%.3f",self.seekTarget];
+    const char *cmd[]={"seek",target.UTF8String,"absolute+exact",NULL};
+    self.seekSerial++;
+    if (mpv_command_async(_mpv,self.seekSerial,cmd)<0) {
+        self.seekDeadline=0; [self show:@"无法跳转到该位置"]; return;
+    }
+    self.seekDeadline=self.lastTouch+5;
+    self.bar.now=self.seekTarget; [self.bar setNeedsDisplay];
+    self.clock.text=displayTime(self.seekTarget);
+}
+- (void)previewPosition {
+    self.clock.text=displayTime(self.bar.now); self.lastTouch=CACurrentMediaTime();
 }
 - (void)slide { [self seek:self.bar.now]; }
 - (void)nextTen { [self seek:self.position+10]; }
