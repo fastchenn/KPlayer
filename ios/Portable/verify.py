@@ -7,7 +7,11 @@ from pathlib import Path
 app = Path("Payload/KPlayer.app")
 info = plistlib.loads(Path("../Info.plist").read_bytes())
 info.update(CFBundleSupportedPlatforms=["iPhoneOS"], DTPlatformName="iphoneos",
-            DTSDKName="iphoneos16.5", CFBundleShortVersionString="0.3.3", CFBundleVersion="7")
+            DTSDKName="iphoneos16.5", CFBundleShortVersionString="1.0.0", CFBundleVersion="8")
+for suffix, sizes in [("", ["60","40","29","20"]), ("~ipad", ["76","83.5","40","29","20"])]:
+    files = ["Icon" + size for size in sizes]
+    info["CFBundleIconFiles" + suffix] = files
+    info["CFBundleIcons" + suffix] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": files}}
 info["UIApplicationSceneManifest"] = {
     "UIApplicationSupportsMultipleScenes": False,
     "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
@@ -33,7 +37,15 @@ for _ in range(count):
         assert dylib.startswith(("/usr/lib/", "/System/Library/Frameworks/"))
     pos += length
 assert pos == 32 + size and 0x32 in commands and 0x80000028 in commands and 0x1d not in commands
-assert (app / "Icon60@3x.png").exists()
+for points, scales in [(20,(1,2,3)),(29,(1,2,3)),(40,(1,2,3)),(60,(2,3)),(76,(1,2)),(83.5,(2,))]:
+    for scale in scales:
+        suffix = "" if scale==1 else f"@{scale}x"
+        path = app / f"Icon{points}{suffix}.png"
+        png = path.read_bytes()
+        pixels = int(points*scale)
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">IIBB",png[16:26]) == (pixels,pixels,8,2), path
+        assert b"tRNS" not in png[:png.index(b"IDAT")]
+print("PASS: 14 opaque RGB app icons for iPhone and iPad")
 icons = json.loads(Path('../Portable/material.json').read_text())
 for key in icons:
     png = (app / ('md_'+key+'.png')).read_bytes()
@@ -44,7 +56,7 @@ for action in ("beginTrackingWithTouch:", "continueTrackingWithTouch:", "endTrac
     assert (action+"withEvent:").encode() in binary,action
 print("PASS: UIKit progress bar tracking selectors")
 print(f'PASS: native screens and {len(icons)} Material icons')
-ipa = "KPlayer-iOS-0.3.3-preview.ipa"
+ipa = "KPlayer-iOS-1.0.0.ipa"
 with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
     for p in sorted(app.iterdir()):
         z.write(p)

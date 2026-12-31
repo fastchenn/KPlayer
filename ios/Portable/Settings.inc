@@ -108,7 +108,7 @@
     y=[self section:@"关于" y:y+116 width:w]; v=tile(s,box(20,y,w,216),panel(),20);
     label(v,@"K Player",15,UIFontWeightMedium,ink(),box(20,20,w-114,21));
     caption(v,@"自己的收藏，自己的播放器。",12,box(20,47,w-104,18));
-    UILabel *ver=caption(v,[NSString stringWithFormat:@"%@\nmpv 测试版",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]],11,box(w-94,20,74,44));
+    UILabel *ver=caption(v,[NSString stringWithFormat:@"%@\niOS 正式版",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]],11,box(w-94,20,74,44));
     ver.numberOfLines=2; ver.textAlignment=NSTextAlignmentRight;
     tile(v,box(20,85,w-40,1),rule(),0);
     NSString *repo=@"https://github.com/fastchenn/KPlayer";

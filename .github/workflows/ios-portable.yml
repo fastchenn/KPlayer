@@ -32,13 +32,13 @@ jobs:
       - run: bash ios/Portable/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          path: ios/build/KPlayer-iOS-0.3.3-preview.ipa
+          path: ios/build/KPlayer-iOS-1.0.0.ipa
           archive: false
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
-          name: KPlayer-iOS-0.3.3-with-checksum
+          name: KPlayer-iOS-1.0.0-with-checksum
           path: |
             ios/build/*.ipa
             ios/build/SHA256SUMS.txt

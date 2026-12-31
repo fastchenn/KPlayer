@@ -17,12 +17,13 @@ lld-18 -flavor darwin -arch arm64 -platform_version ios 16.0 16.5 -syslibroot "$
     -framework VideoToolbox -framework QuartzCore -framework CoreAudio -framework CoreText -framework CoreImage \
     -framework Accelerate -framework IOSurface -framework OpenGLES -framework CoreServices \
     -lbz2 -liconv -lexpat -lresolv -lxml2 -lz -lc++ -lc++abi -lsqlite3
-icon="$(find app/src/main/res -iname 'launcher_portrait.*' -print -quit)"
-for spec in 120:60@2x 180:60@3x 76:76 152:76@2x 167:83.5@2x; do
-    convert "$icon" -resize "${spec%:*}x${spec%:*}^" -gravity center -extent "${spec%:*}x${spec%:*}" -background '#101715' -alpha remove -alpha off "$app/Icon${spec#*:}.png"
+icon=ios/Portable/AppIcon.jpg
+# Use a full-bleed opaque RGB image. iOS applies the corner mask.
+for spec in 20:20 40:20@2x 60:20@3x 29:29 58:29@2x 87:29@3x 40:40 80:40@2x 120:40@3x 120:60@2x 180:60@3x 76:76 152:76@2x 167:83.5@2x; do
+    convert "$icon" -colorspace sRGB -filter Lanczos -resize "${spec%:*}x${spec%:*}" -strip -alpha off "PNG24:$app/Icon${spec#*:}.png"
 done
 bash ios/Portable/icons.sh "$app"
 file "$app/KPlayer"
 cd ios/build
 python3 ../Portable/verify.py
-shasum -a 256 KPlayer-iOS-0.3.3-preview.ipa | tee SHA256SUMS.txt
+shasum -a 256 KPlayer-iOS-1.0.0.ipa | tee SHA256SUMS.txt

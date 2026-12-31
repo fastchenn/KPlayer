@@ -1,16 +1,16 @@
-# K Player · iOS 0.3.3 测试版
+# K Player · iOS 1.0.0
 
-使用 UIKit 和 libmpv，支持 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 7。源代码在 [Portable/](Portable/)。
+<img src="Portable/AppIcon.jpg" width="112" alt="K Player iOS 图标">
 
-[0.3.3 构建及 IPA 下载](https://github.com/fastchenn/KPlayer/actions/runs/52894010399) · [原生缓存集成测试](https://github.com/fastchenn/KPlayer/actions/runs/52883791773)
+适用于 iOS / iPadOS 16.0 及以上的 ARM64 设备。应用标识为 `dev.davplayer.ios`，构建号 8。源代码在 [Portable/](Portable/)。
 
-在构建页的 Artifacts 中选择 `KPlayer-iOS-0.3.3-preview.ipa`。GitHub Actions 产物需要登录下载，保留 30 天。
+[正式版发布页](https://github.com/fastchenn/KPlayer/releases/tag/ios-v1.0.0) · [下载 KPlayer-iOS-1.0.0.ipa](https://github.com/fastchenn/KPlayer/releases/download/ios-v1.0.0/KPlayer-iOS-1.0.0.ipa) · [SHA256SUMS.txt](https://github.com/fastchenn/KPlayer/releases/download/ios-v1.0.0/SHA256SUMS.txt)
 
 原包未签名，需自行签名安装。若要沿用原连接和观看记录，请保持与上次相同的签名团队和应用标识，保留原应用数据。
 
 [Android 界面参照](https://github.com/fastchenn/KPlayer/tree/6718b91dca91f8c9316fcacc321089cd0a3eb03c/app/src/main/java/dev/davplayer/app/ui)
 
-## 0.3.3 的全屏布局更新
+## 全屏布局
 
 全屏时，顶部信息栏和底部控制栏使用整个窗口宽度。返回图标、缓存状态、进度条和时间标记共用距屏幕两侧 16 点的视觉边界。文件名按状态文字的实际宽度分配空间。普通模式仍保留系统安全区。
 
@@ -24,11 +24,11 @@
 6. **字幕与缓存**。在同一 WebDAV 目录放置 `电影.mkv` 和 `电影.zh-Hans.ass` 后从目录开片。自动匹配 SRT、ASS、SSA、VTT，最多 8 份，每份不超过 4 MiB。本地文件可从字幕菜单手动导入。暂停时可继续预缓存。看到「全片已缓存」后，可退出播放器并在断网时从「最近」重开。
 7. **设置**。调整硬解偏好、续播、缓存总容量和预缓存大小，查看已用空间或清除缓存。「修改首页文字」保留两行标题和说明文字的原有样式。
 
-## 0.3.2 的进度条修复
+## 进度条操作
 
 普通和全屏模式都改用 UIKit 的触摸跟踪回调，触控区高 44 点。点按或拖动结束后提交一次跳转，取消手势会保留原播放位置。等待解码器定位期间短暂保留目标时间，避免进度条立即跳回旧位置。
 
-## 0.3.1 的播放变化
+## 播放与预读
 
 - 全屏使用独立的窗口场景和固定尺寸的 Metal 渲染图层，按视频显示比例在当前窗口居中。系统拒绝横屏时按当前窗口全屏显示。画面与屏幕比例不一致时会留黑边。
 - 同一视频共用网络会话。连续 Range 请求最多覆盖 32 个块（64 MiB），收到的数据可直接供播放器读取。跳到其他区间后会取消无关的预读。时间轴索引可等待播放请求返回所需的数据。
@@ -45,7 +45,7 @@
 
 ## 构建与验证
 
-[构建脚本](../.github/workflows/ios-portable.yml) 在 GitHub Actions 的 Ubuntu 环境调用 Clang 和 LLD，通过固定提交的 Theos iPhoneOS 16.5 接口文件链接 iOS 公开框架。脚本验证 Mach-O 架构、目标平台、动态库、未签名状态、IPA 文件结构和 CRC。此分支保留的 `Sources/` 和 `build.sh` 是早期 SwiftUI 实验，不用于 0.3.3。
+[构建脚本](../.github/workflows/ios-portable.yml) 在 GitHub Actions 的 Ubuntu 环境调用 Clang 和 LLD，通过固定提交的 Theos iPhoneOS 16.5 接口文件链接 iOS 公开框架。脚本验证 Mach-O 架构、目标平台、动态库、未签名状态、IPA 文件结构和 CRC。此分支保留的 `Sources/` 和 `build.sh` 是早期 SwiftUI 实验，不用于 1.0.0。
 
 在安装 FFmpeg、libavformat-dev、libmpv-dev 和 C 编译器的 Linux 环境运行 `bash ios/Portable/test.sh`。布局测试覆盖 320–1366 点可用宽度、横竖屏及全屏切换时的按钮边界。媒体测试生成 12 秒的 MP4、MKV，检查索引和逐块缺失情况下的区间，另用主机 libmpv 通过自定义读取回调加载两种容器，分别叠加四种字幕并跳转到第 8、2、6 秒，比对播放时间和字幕文字。
 
